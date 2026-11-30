@@ -4,6 +4,7 @@ import pytest
 
 from bub.core.store import AsyncTapeStoreAdapter, ForkTapeStore, InMemoryTapeStore, TapeQuery
 from bub.core.tape import Tape, TapeContext, TapeEntry
+from bub.errors import BubError, ErrorKind
 
 
 @pytest.mark.asyncio
@@ -137,3 +138,14 @@ async def test_fork_store_preserves_multimodal_content_during_run_and_redacts_on
     persisted = parent.read("test-tape")
     assert persisted is not None
     assert persisted[0].payload["content"] == [{"type": "text", "text": "describe this"}]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("start", "end"), [("not-a-date", None), ("2026-01-03", "2026-01-02")])
+async def test_fork_tape_rejects_invalid_date_bounds(start: str, end: str | None) -> None:
+    root = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), TapeContext()).scoped("session")
+    async with root.fork_tape(merge_back=False) as fork:
+        await fork.append_event("example", {})
+        with pytest.raises(BubError) as caught:
+            await fork.search(fork.query().between_dates(start, end))
+        assert caught.value.kind is ErrorKind.INVALID_INPUT
