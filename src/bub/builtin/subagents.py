@@ -322,13 +322,17 @@ class SubagentManager:
             await asyncio.wait(
                 waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED if any_task else asyncio.ALL_COMPLETED
             )
+            for task in tasks:
+                if task.done:
+                    task.delivered = True
         finally:
             for waiter in waiters:
                 waiter.cancel()
             for task in tasks:
                 task._waiters -= 1
-                if task.done:
-                    task.delivered = True
+            for task in tasks:
+                # A finished runner may have deferred its notification to a cancelled waiter.
+                await self._notify_parent(task)
 
     def unread(self, state: TurnState) -> list[SubagentTask]:
         """Tasks started by the run whose turn state is ``state`` and not delivered yet."""
@@ -448,14 +452,22 @@ class SubagentManager:
             await shell_manager.terminate_session(task.session_id)
         task._done.set()
         await _publish(events, SubagentFinished(state=parent_state, task=task))
-        if not task.delivered and task._waiters == 0 and framework is not None:
-            # The parent session reads it with its next step, or with its next turn.
-            task.delivered = True
-            await framework.steer_message(
-                message=_channel_message(task.parent_session_id, task.task_id, render_notification(task)),
-                session_id=task.parent_session_id,
-                state=dict(task._parent_key),
-            )
+        await self._notify_parent(task)
+
+    async def _notify_parent(self, task: SubagentTask) -> None:
+        if task.delivered or task._waiters or not task._done.is_set():
+            return
+        request = cast("_RunRequest", task._request)
+        framework = getattr(request.agent, "framework", None)
+        if framework is None:
+            return
+        # The parent session reads it with its next step, or with its next turn.
+        task.delivered = True
+        await framework.steer_message(
+            message=_channel_message(task.parent_session_id, task.task_id, render_notification(task)),
+            session_id=task.parent_session_id,
+            state=dict(task._parent_key),
+        )
 
 
 subagent_manager = SubagentManager()
