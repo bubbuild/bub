@@ -450,8 +450,8 @@ async def tape_info(context: ToolContext) -> TapeInfoResult:
 async def tape_search(param: SearchInput, *, context: ToolContext) -> TapeSearchResult:
     """Search for entries in the current tape that match the query. Returns a list of matching entries."""
     query = context.tape.query().query(param.query).kinds(*param.kinds).limit(param.limit)
-    if param.start or param.end:
-        query = query.between_dates(param.start or "", param.end or "")
+    if param.start is not None or param.end is not None:
+        query = query.between_dates(param.start, param.end)
 
     entries = await context.tape.search(query)
     matches: list[TapeSearchMatch] = []

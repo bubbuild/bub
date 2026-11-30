@@ -55,7 +55,7 @@ class TapeQuery[T: TapeStore | AsyncTapeStore]:
     _after_anchor: str | None = None
     _after_last: bool = False
     _between_anchors: tuple[str, str] | None = None
-    _between_dates: tuple[str, str] | None = None
+    _between_dates: tuple[str | None, str | None] | None = None
     _kinds: tuple[str, ...] = field(default_factory=tuple)
     _limit: int | None = None
 
@@ -73,7 +73,10 @@ class TapeQuery[T: TapeStore | AsyncTapeStore]:
     def between_anchors(self, start: str, end: str) -> Self:
         return replace(self, _between_anchors=(start, end))
 
-    def between_dates(self, start: str | date_type, end: str | date_type) -> Self:
+    def between_dates(self, start: str | date_type | None, end: str | date_type | None) -> Self:
+        """Filter by inclusive date bounds, using None for an open end."""
+        if start is None and end is None:
+            return replace(self, _between_dates=None)
         start_value = start.isoformat() if isinstance(start, date_type) else start
         end_value = end.isoformat() if isinstance(end, date_type) else end
         return replace(self, _between_dates=(start_value, end_value))
@@ -136,6 +139,14 @@ def _parse_datetime_boundary(value: str, *, is_end: bool) -> datetime:
     return parsed.astimezone(UTC)
 
 
+def _parse_datetime_range(start: str | None, end: str | None) -> tuple[datetime, datetime]:
+    start_dt = _parse_datetime_boundary(start, is_end=False) if start is not None else datetime.min.replace(tzinfo=UTC)
+    end_dt = _parse_datetime_boundary(end, is_end=True) if end is not None else datetime.max.replace(tzinfo=UTC)
+    if start_dt > end_dt:
+        raise BubError(ErrorKind.INVALID_INPUT, "Start date must be earlier than or equal to end date.")
+    return start_dt, end_dt
+
+
 def _entry_in_datetime_range(entry: TapeEntry, start_dt: datetime, end_dt: datetime) -> bool:
     entry_dt = _parse_datetime_boundary(entry.date, is_end=False)
     return start_dt <= entry_dt <= end_dt
@@ -191,12 +202,8 @@ class InMemoryQueryMixin:
 
         sliced = entries[start_index:end_index]
         if query._between_dates is not None:
-            start_date, end_date = query._between_dates
-            start_dt = _parse_datetime_boundary(start_date, is_end=False)
-            end_dt = _parse_datetime_boundary(end_date, is_end=True)
-            if start_dt > end_dt:
-                raise BubError(ErrorKind.INVALID_INPUT, "Start date must be earlier than or equal to end date.")
-            sliced = [entry for entry in sliced if _entry_in_datetime_range(entry, start_dt, end_dt)]
+            bounds = _parse_datetime_range(*query._between_dates)
+            sliced = [entry for entry in sliced if _entry_in_datetime_range(entry, *bounds)]
         if query._query:
             sliced = [entry for entry in sliced if _entry_matches_query(entry, query._query)]
         if query._kinds:
@@ -297,6 +304,7 @@ class ForkTapeStore:
         if query.tape not in self._managed_tapes:
             return await self._parent.fetch_all(query)
 
+        bounds = _parse_datetime_range(*query._between_dates) if query._between_dates is not None else None
         parent_entries: Iterable[TapeEntry] = []
         if query.tape not in self._reset_tapes:
             try:
@@ -310,6 +318,8 @@ class ForkTapeStore:
                     this_entries.clear()
                     parent_entries = []
                     continue
+            if bounds is not None and not _entry_in_datetime_range(entry, *bounds):
+                continue
             if query._kinds and entry.kind not in query._kinds:
                 continue
             if query._query and not _entry_matches_query(entry, query._query):
