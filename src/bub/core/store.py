@@ -150,6 +150,7 @@ def _entry_matches_query(entry: TapeEntry, query: str) -> bool:
             "payload": entry.payload,
             "meta": entry.meta,
         },
+        ensure_ascii=False,
         sort_keys=True,
         default=str,
     ).casefold()

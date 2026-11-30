@@ -6,7 +6,7 @@ import pytest
 import republic
 
 from bub.core.context import default_tape_context
-from bub.core.store import AsyncTapeStoreAdapter, ForkTapeStore, InMemoryTapeStore
+from bub.core.store import AsyncTapeStoreAdapter, FileTapeStore, ForkTapeStore, InMemoryTapeStore, TapeQuery
 from bub.core.tape import Tape, TapeContext, TapeEntry, to_messages
 
 
@@ -27,6 +27,21 @@ def test_tape_reexports_legacy_store_objects() -> None:
     assert expected_exports <= set(dir(tape))
     for name in expected_exports:
         assert getattr(tape, name) is getattr(store, name)
+
+
+@pytest.mark.parametrize("use_file_store", [False, True], ids=["memory", "file"])
+@pytest.mark.parametrize("query", ["USER", "CAFÉ", "项目配置", "🚀"])
+def test_core_tape_query_matches_visible_text(tmp_path: Path, use_file_store: bool, query: str) -> None:
+    store = FileTapeStore(tmp_path) if use_file_store else InMemoryTapeStore()
+    content = "café 项目配置 🚀"
+    store.append("session", TapeEntry.message({"role": "user", "content": content}))
+    store.append("session", TapeEntry.message({"role": "assistant", "content": "done"}))
+
+    if use_file_store:
+        store = FileTapeStore(tmp_path)
+    matches = TapeQuery("session", store).query(query).all()
+
+    assert [entry.payload["content"] for entry in matches] == [content]
 
 
 @pytest.mark.asyncio
