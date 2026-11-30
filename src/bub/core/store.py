@@ -312,6 +312,8 @@ class ForkTapeStore:
                     continue
             if query._kinds and entry.kind not in query._kinds:
                 continue
+            if query._query and not _entry_matches_query(entry, query._query):
+                continue
             this_entries.append(entry)
         entries = itertools.chain(parent_entries, this_entries)
         return itertools.islice(entries, query._limit) if query._limit is not None else entries

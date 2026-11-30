@@ -3,7 +3,23 @@ from __future__ import annotations
 import pytest
 
 from bub.core.store import AsyncTapeStoreAdapter, ForkTapeStore, InMemoryTapeStore, TapeQuery
-from bub.core.tape import TapeEntry
+from bub.core.tape import Tape, TapeContext, TapeEntry
+
+
+@pytest.mark.asyncio
+async def test_fork_tape_text_search_filters_both_parent_and_fork_entries() -> None:
+    parent = InMemoryTapeStore()
+    tape = Tape(AsyncTapeStoreAdapter(parent), TapeContext()).scoped("test-tape")
+    parent.append(tape.name, TapeEntry.message({"content": "parent match"}))
+    parent.append(tape.name, TapeEntry.message({"content": "parent unrelated"}))
+
+    async with tape.fork_tape(merge_back=False) as forked:
+        await forked.store.append(forked.name, TapeEntry.message({"content": "fork unrelated"}))
+        await forked.store.append(forked.name, TapeEntry.message({"content": "fork MATCH"}))
+        query = forked.query().query("match").kinds("message").limit(2)
+
+        assert [entry.payload["content"] for entry in await forked.search(query)] == ["parent match", "fork MATCH"]
+        assert await forked.search(query.query("absent")) == []
 
 
 @pytest.mark.asyncio
