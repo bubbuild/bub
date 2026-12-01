@@ -11,6 +11,7 @@ import pytest_asyncio
 
 from bub.builtin.agent import BubAgent
 from bub.builtin.settings import AgentSettings
+from bub.builtin.shell_manager import shell_manager
 from bub.builtin.subagents import (
     SUBAGENT_TOOLS,
     SubagentEvent,
@@ -347,6 +348,56 @@ async def test_waiting_on_a_subagent_delivers_its_result_without_a_notification(
     inbox = runtime.framework.get_steering_inbox()
     assert inbox is not None
     assert await inbox.drain_messages(dict(PARENT_KEY)) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during_cleanup", [True, False], ids=["during-cleanup", "after-cleanup"])
+async def test_cancelled_wait_leaves_the_subagent_result_for_steering(
+    runtime: BubAgent,
+    provider_transport: ProviderService,
+    monkeypatch: pytest.MonkeyPatch,
+    during_cleanup: bool,
+) -> None:
+    provider_transport.reply_chat("background done")
+    context = parent_context(runtime)
+    started = await run_subagent.run(prompt="task", context=context)
+    task = subagent_manager.get(started["task_id"])
+    cleanup_entered = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    terminate_session = shell_manager.terminate_session
+
+    async def pause_cleanup(session_id: str) -> int:
+        if session_id == task.session_id:
+            cleanup_entered.set()
+            await release_cleanup.wait()
+        return await terminate_session(session_id)
+
+    monkeypatch.setattr(shell_manager, "terminate_session", pause_cleanup)
+    waiter = asyncio.create_task(subagent_wait.run(task_ids=[task.task_id], context=context))
+
+    @runtime.events.on(SubagentFinished)
+    async def cancel_wait_after_cleanup(event: SubagentFinished) -> None:
+        if event.task is task and not during_cleanup:
+            waiter.cancel()
+
+    try:
+        async with asyncio.timeout(5):
+            await cleanup_entered.wait()
+            if during_cleanup:
+                waiter.cancel()
+            else:
+                release_cleanup.set()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+    finally:
+        release_cleanup.set()
+        await task._runner
+
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    [message] = await inbox.drain_messages(dict(PARENT_KEY))
+    assert f'task_id="{task.task_id}" status="completed"' in message.content
+    assert "background done" in message.content
 
 
 @pytest.mark.asyncio
