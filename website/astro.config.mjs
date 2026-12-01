@@ -4,6 +4,7 @@ import { defineConfig, envField } from 'astro/config';
 import tailwindcss from '@tailwindcss/vite';
 import starlight from '@astrojs/starlight';
 import cloudflare from '@astrojs/cloudflare';
+import starlightLlmsTxt from 'starlight-llms-txt';
 import headingAnchors from './src/integrations/heading-anchors.mjs';
 import peleDiagrams from './src/integrations/pele.mjs';
 
@@ -122,6 +123,49 @@ export default defineConfig({
         },
       },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/bubbuild/bub' }],
+      plugins: [
+        starlightLlmsTxt({
+          promote: ['docs/getting-started', 'docs/getting-started/**', 'docs/concepts/**'],
+          demote: ['docs/migration/**'],
+          customSelectors: {
+            all: ['.sl-anchor-link'],
+          },
+          customSets: [
+            {
+              label: 'Core SDK',
+              description: 'Embed bub.core.Agent, tools, events, Tape memory, and HTTP services in Python.',
+              paths: ['docs/getting-started', 'docs/getting-started/**', 'docs/concepts/**', 'docs/sdk', 'docs/sdk/**'],
+            },
+            {
+              label: 'Bub App',
+              description: 'Run and extend the Bub CLI, gateway, tools, skills, subagents, plugins, and deployment.',
+              paths: ['docs/getting-started', 'docs/getting-started/**', 'docs/app/**'],
+            },
+            {
+              label: 'Integrations',
+              description: 'Reuse the Bub app or integrate MCP, Agent Plugins, ACP, AG-UI, local models, storage, and observability.',
+              paths: ['docs/integrations/**'],
+            },
+            {
+              label: 'Reference',
+              description: 'CLI commands, settings, built-in tools, Python API, and plugin hooks reference.',
+              paths: ['docs/reference/**'],
+            },
+          ],
+          optionalLinks: [
+            {
+              label: 'GitHub Repository',
+              url: 'https://github.com/bubbuild/bub',
+              description: 'Source code, issues, and releases for Bub',
+            },
+            {
+              label: 'Bub Hub',
+              url: 'https://hub.bub.build',
+              description: 'Discover community plugins and extensions',
+            },
+          ],
+        }),
+      ],
       sidebar: [
         {
           label: 'Get started',
