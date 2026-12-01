@@ -3,6 +3,9 @@ import { docsLoader, i18nLoader } from '@astrojs/starlight/loaders';
 import { docsSchema, i18nSchema } from '@astrojs/starlight/schema';
 import { file, glob } from 'astro/loaders';
 import { z } from 'astro/zod';
+import { languages, type Locale } from './i18n/ui';
+
+const localeValues = Object.keys(languages) as [Locale, ...Locale[]];
 
 const posts = defineCollection({
   loader: glob({ pattern: '**/*.md', base: './src/content/posts' }),
@@ -10,7 +13,7 @@ const posts = defineCollection({
     title: z.string(),
     description: z.string(),
     date: z.coerce.date(),
-    locale: z.string(),
+    locale: z.enum(localeValues),
     tags: z.array(z.string()).optional(),
   }),
 });
