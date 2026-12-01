@@ -4,7 +4,7 @@ import BaseLayout from '@/layouts/BaseLayout.astro';
 interface Props {
   title: string;
   description: string;
-  canonicalUrl: string;
+  canonicalUrl?: string;
 }
 
 const { title, description, canonicalUrl } = Astro.props;
