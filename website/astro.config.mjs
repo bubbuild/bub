@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import starlight from '@astrojs/starlight';
 import cloudflare from '@astrojs/cloudflare';
 import starlightLlmsTxt from 'starlight-llms-txt';
+import starlightPageActions from 'starlight-page-actions';
 import headingAnchors from './src/integrations/heading-anchors.mjs';
 import peleDiagrams from './src/integrations/pele.mjs';
 
@@ -124,6 +125,15 @@ export default defineConfig({
       },
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/bubbuild/bub' }],
       plugins: [
+        starlightPageActions({
+          position: 'table-of-contents',
+          actions: {
+            chatgpt: true,
+            claude: true,
+            githubCopilot: true,
+            markdown: true,
+          },
+        }),
         starlightLlmsTxt({
           promote: ['docs/getting-started', 'docs/getting-started/**', 'docs/concepts/**'],
           demote: ['docs/migration/**'],
