@@ -53,6 +53,7 @@ export default defineConfig({
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
+        '@examples': fileURLToPath(new URL('./examples', import.meta.url)),
       },
     },
   },
