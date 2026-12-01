@@ -13,6 +13,22 @@ def exclude_none(d: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in d.items() if v is not None}
 
 
+async def finish_cleanup[T](task: asyncio.Task[T]) -> T:
+    """Finish cleanup before propagating cancellation, including repeated cancellation."""
+    cancelled: asyncio.CancelledError | None = None
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError as exc:
+            if task.cancelled():
+                raise
+            cancelled = exc
+    result = task.result()
+    if cancelled is not None:
+        raise cancelled
+    return result
+
+
 async def wait_until_stopped[T](coro: Coroutine[None, None, T], stop_event: asyncio.Event) -> T:
     """Run a coroutine until a stop event is set."""
     task = asyncio.create_task(coro)

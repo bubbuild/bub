@@ -38,6 +38,7 @@ from bub.core.events import AgentEvent, EventBus, MessagesPending
 from bub.core.tools import ToolContext, tool
 from bub.streaming import StreamEvent
 from bub.turn import TurnState
+from bub.utils import finish_cleanup
 
 if TYPE_CHECKING:
     from bub.builtin.agent import BubAgent
@@ -319,20 +320,27 @@ class SubagentManager:
             task._waiters += 1
         waiters = [asyncio.ensure_future(task.wait()) for task in tasks]
         try:
-            await asyncio.wait(
-                waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED if any_task else asyncio.ALL_COMPLETED
-            )
-            for task in tasks:
-                if task.done:
-                    task.delivered = True
-        finally:
-            for waiter in waiters:
-                waiter.cancel()
-            for task in tasks:
-                task._waiters -= 1
-            for task in tasks:
-                # A finished runner may have deferred its notification to a cancelled waiter.
-                await self._notify_parent(task)
+            try:
+                await asyncio.wait(
+                    waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED if any_task else asyncio.ALL_COMPLETED
+                )
+                for task in tasks:
+                    if task.done:
+                        task.delivered = True
+            finally:
+                for waiter in waiters:
+                    waiter.cancel()
+                for task in tasks:
+                    task._waiters -= 1
+        except asyncio.CancelledError:
+            # Some runners deferred notification to this waiter. Finish the entire handoff
+            # even if cancellation arrives again while the steering inbox is suspended.
+            await finish_cleanup(asyncio.create_task(self._notify_parents(tasks)))
+            raise
+
+    async def _notify_parents(self, tasks: list[SubagentTask]) -> None:
+        for task in tasks:
+            await self._notify_parent(task)
 
     def unread(self, state: TurnState) -> list[SubagentTask]:
         """Tasks started by the run whose turn state is ``state`` and not delivered yet."""
