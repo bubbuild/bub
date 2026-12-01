@@ -128,8 +128,8 @@ export default defineConfig({
         starlightPageActions({
           position: 'table-of-contents',
           actions: {
-            chatgpt: false,
-            claude: false,
+            chatgpt: true,
+            claude: true,
             markdown: true,
           },
         }),
