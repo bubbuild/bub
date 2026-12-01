@@ -26,7 +26,7 @@ from bub.builtin.subagents import (
     subagent_wait,
 )
 from bub.builtin.tools import ALLOWED_TOOLS_STATE_KEY
-from bub.core.events import ToolCallStarted
+from bub.core.events import MessagesPending, ToolCallStarted
 from bub.core.store import InMemoryTapeStore
 from bub.core.tape import session_tape_name
 from bub.core.tools import Tool, ToolContext, tool
@@ -188,6 +188,65 @@ async def test_run_waits_for_its_subagents_before_ending(
     inbox = runtime.framework.get_steering_inbox()
     assert inbox is not None
     assert await inbox.drain_messages(dict(PARENT_KEY)) == []
+
+
+@pytest.mark.asyncio
+async def test_settling_subagent_notifies_the_waiting_parent_once(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reply_texts(provider_transport, 2)
+    context = parent_context(runtime)
+    cleanup_entered = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    release_second = asyncio.Event()
+    wait_entered = asyncio.Event()
+    terminate_session = shell_manager.terminate_session
+    wait = subagent_manager.wait
+
+    first_result = await run_subagent.run(prompt="first", context=context)
+    first = subagent_manager.get(first_result["task_id"])
+
+    async def pause_cleanup(session_id: str) -> int:
+        if session_id == first.session_id:
+            cleanup_entered.set()
+            await release_cleanup.wait()
+        return await terminate_session(session_id)
+
+    async def observe_wait(*args: Any, **kwargs: Any) -> None:
+        wait_entered.set()
+        await wait(*args, **kwargs)
+
+    @runtime.events.on(SubagentStarted)
+    async def pause_second(event: SubagentStarted) -> None:
+        if event.task.description == "second":
+            await release_second.wait()
+
+    monkeypatch.setattr(shell_manager, "terminate_session", pause_cleanup)
+    monkeypatch.setattr(subagent_manager, "wait", observe_wait)
+    second_result = await run_subagent.run(prompt="second", context=context)
+    second = subagent_manager.get(second_result["task_id"])
+    event = MessagesPending(state=context.state, tape=context.tape, prompt=None, step_ended=True)
+
+    try:
+        async with asyncio.timeout(5):
+            await cleanup_entered.wait()
+            parent = asyncio.create_task(runtime.events.emit(event))
+            await wait_entered.wait()
+            release_cleanup.set()
+            await first.wait()
+            release_second.set()
+            await parent
+    finally:
+        release_cleanup.set()
+        release_second.set()
+        await asyncio.gather(first._runner, second._runner)
+
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    steered = await inbox.drain_messages(dict(PARENT_KEY))
+    delivered = [message for [message] in event.messages] + [message.content for message in steered]
+    for task in (first, second):
+        assert sum(f'task_id="{task.task_id}"' in str(message) for message in delivered) == 1
 
 
 @pytest.mark.asyncio
