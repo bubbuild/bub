@@ -14,21 +14,19 @@ const { contributors, label } = Astro.props;
 
 <div class="flex flex-col gap-2.5">
   <div class="flex -space-x-3">
-    {contributors.map((c) => (
-      <a
-        href={c.html_url}
-        target="_blank"
-        rel="noreferrer"
-        title={c.login}
-        class="group relative z-0 block size-8 rounded-full hover:z-10 md:size-9"
+    {contributors.map((c) => <a
+      href={c.html_url}
+      target="_blank"
+      rel="noreferrer"
+      title={c.login}
+      class="group relative z-0 block size-8 rounded-full hover:z-10 md:size-9"
+    >
+      <span
+        class="pointer-events-none absolute inset-0 block overflow-hidden rounded-full border-2 border-background text-muted-foreground transition-transform duration-200 ease-out group-hover:-translate-y-2 group-hover:scale-110"
       >
-        <span
-          class="pointer-events-none absolute inset-0 block overflow-hidden rounded-full border-2 border-background text-muted-foreground transition-transform duration-200 ease-out group-hover:-translate-y-2 group-hover:scale-110"
-        >
-          <Avatar src={c.avatar_url} alt={c.login} />
-        </span>
-      </a>
-    ))}
+        <Avatar src={c.avatar_url} alt={c.login} />
+      </span>
+    </a>)}
     <a
       href={CONTRIBUTORS_URL}
       target="_blank"

@@ -27,18 +27,22 @@ const indexStr = index !== undefined ? String(index).padStart(2, '0') : undefine
 >
   <!-- index + arrow row -->
   <div class="mb-6 flex items-center justify-between">
-    {indexStr && (
-      <span class="font-mono text-[0.65rem] tracking-[0.2em] text-border transition-colors duration-200 group-hover:text-muted-foreground">
-        {indexStr}
-      </span>
-    )}
-    <span class="ml-auto translate-x-0 translate-y-0 text-muted-foreground opacity-0 transition-all duration-200 group-hover:translate-x-1 group-hover:-translate-y-1 group-hover:opacity-100">
+    {indexStr && <span
+      class="font-mono text-[0.65rem] tracking-[0.2em] text-border transition-colors duration-200 group-hover:text-muted-foreground"
+    >
+      {indexStr}
+    </span>}
+    <span
+      class="ml-auto translate-x-0 translate-y-0 text-muted-foreground opacity-0 transition-all duration-200 group-hover:translate-x-1 group-hover:-translate-y-1 group-hover:opacity-100"
+    >
       <Icon name="arrowUpRight" size={16} aria-hidden="true" />
     </span>
   </div>
 
   <!-- title -->
-  <h2 class="mb-3 text-xl font-bold leading-snug tracking-tight text-foreground transition-colors duration-200 group-hover:text-foreground/80">
+  <h2
+    class="mb-3 text-xl leading-snug font-bold tracking-tight text-foreground transition-colors duration-200 group-hover:text-foreground/80"
+  >
     {title}
   </h2>
 
@@ -49,23 +53,29 @@ const indexStr = index !== undefined ? String(index).padStart(2, '0') : undefine
 
   <!-- meta: date + tags -->
   <div class="flex flex-wrap items-center gap-2">
-    <time class="font-mono text-[0.7rem] tracking-wide text-muted-foreground/70" datetime={date.toISOString()}>
+    <time
+      class="font-mono text-[0.7rem] tracking-wide text-muted-foreground/70"
+      datetime={date.toISOString()}
+    >
       {formattedDate}
     </time>
     {tags.length > 0 && (
       <>
         <span class="text-border" aria-hidden="true">·</span>
         <div class="flex flex-wrap gap-1.5">
-          {tags.map((tag) => (
-            <span class="border border-border/60 px-1.5 py-px font-mono text-[0.6rem] uppercase tracking-widest text-muted-foreground/60 transition-colors duration-200 group-hover:border-border group-hover:text-muted-foreground">
-              {tag}
-            </span>
-          ))}
+          {tags.map((tag) => <span
+            class="border border-border/60 px-1.5 py-px font-mono text-[0.6rem] tracking-widest text-muted-foreground/60 uppercase transition-colors duration-200 group-hover:border-border group-hover:text-muted-foreground"
+          >
+            {tag}
+          </span>)}
         </div>
       </>
     )}
   </div>
 
   <!-- bottom accent line -->
-  <span class="absolute bottom-0 left-0 h-px w-0 bg-foreground transition-all duration-300 group-hover:w-full" aria-hidden="true"></span>
+  <span
+    class="absolute bottom-0 left-0 h-px w-0 bg-foreground transition-all duration-300 group-hover:w-full"
+    aria-hidden="true"
+  ></span>
 </a>

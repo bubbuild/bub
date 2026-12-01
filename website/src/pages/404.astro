@@ -9,14 +9,20 @@ const t = useTranslations(locale);
 const tp = useTranslatedPath(locale);
 ---
 
-<BaseLayout title={`404 | Bub`} description={t('404.description')} canonicalUrl={false} robots="noindex" backToTop={false}>
+<BaseLayout
+  title={`404 | Bub`}
+  description={t('404.description')}
+  canonicalUrl={false}
+  robots="noindex"
+  backToTop={false}
+>
   <main id="main-content" class="flex min-h-[calc(100vh-8rem)] items-center px-5 py-20 md:px-8">
     <div class="mx-auto w-full max-w-6xl">
       <p class="font-mono text-sm text-muted-foreground">404</p>
       <h1 class="mt-4 text-4xl font-bold tracking-tight text-foreground md:text-5xl">
         {t('404.title')}
       </h1>
-      <p class="mt-4 text-base text-muted-foreground max-w-sm">
+      <p class="mt-4 max-w-sm text-base text-muted-foreground">
         {t('404.description')}
       </p>
       <div class="mt-8 flex flex-col gap-3 sm:flex-row">

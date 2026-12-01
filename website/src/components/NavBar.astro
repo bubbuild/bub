@@ -35,7 +35,10 @@ const navItems = [
 ];
 ---
 
-<header class="sticky top-0 z-50 border-b border-border/60 bg-background/80 backdrop-blur-md w-full" role="banner">
+<header
+  class="sticky top-0 z-50 w-full border-b border-border/60 bg-background/80 backdrop-blur-md"
+  role="banner"
+>
   <div class="mx-auto flex max-w-6xl items-center justify-between px-5 py-3 md:px-8">
     <!-- Brand -->
     <a
@@ -52,12 +55,13 @@ const navItems = [
       role="navigation"
       aria-label="Main navigation"
     >
-      {navItems.map((item) => (
-        <a class="flex items-center gap-1.5 no-underline transition-colors hover:text-foreground" href={item.href}>
-          {item.icon && <Icon name={item.icon} size={14} class="opacity-50" aria-hidden="true" />}
-          {item.label}
-        </a>
-      ))}
+      {navItems.map((item) => <a
+        class="flex items-center gap-1.5 no-underline transition-colors hover:text-foreground"
+        href={item.href}
+      >
+        {item.icon && <Icon name={item.icon} size={14} class="opacity-50" aria-hidden="true" />}
+        {item.label}
+      </a>)}
     </nav>
 
     <!-- Right side -->
@@ -75,7 +79,9 @@ const navItems = [
           <Icon name="star" size={14} class="github-nav-button__star" fill="currentColor" />
         </span>
         <span>{REPO_SLUG}</span>
-        {hasStars && <span class="border-l border-border pl-1.5 text-xs text-muted-foreground">{stars}</span>}
+        {hasStars && <span class="border-l border-border pl-1.5 text-xs text-muted-foreground"
+          >{stars}</span
+        >}
       </a>
       <a
         class="hidden items-center gap-1.5 border border-border px-3.5 py-1.5 text-sm text-foreground no-underline transition-colors hover:bg-secondary md:inline-flex"
@@ -88,27 +94,27 @@ const navItems = [
 
       <!-- Mobile menu -->
       <details class="group md:hidden">
-        <summary class="inline-flex h-9 w-9 list-none items-center justify-center border border-border text-foreground marker:content-none">
+        <summary
+          class="inline-flex h-9 w-9 list-none items-center justify-center border border-border text-foreground marker:content-none"
+        >
           <Icon name="menu" size={18} class="group-open:hidden" aria-hidden="true" />
           <Icon name="x" size={18} class="hidden group-open:block" aria-hidden="true" />
           <span class="sr-only group-open:hidden">{menuLabel}</span>
           <span class="sr-only hidden group-open:inline">{closeLabel}</span>
         </summary>
         <nav
-          class="mobile-dropdown absolute left-0 right-0 top-full border-b border-border/60 bg-background/95 backdrop-blur-md p-5"
+          class="mobile-dropdown absolute top-full right-0 left-0 border-b border-border/60 bg-background/95 p-5 backdrop-blur-md"
           role="navigation"
           aria-label="Mobile navigation"
         >
           <div class="grid gap-0 text-sm">
-            {navItems.map((item) => (
-              <a
-                class="flex items-center gap-2.5 border-b border-border/50 px-3 py-3 text-foreground no-underline transition-colors hover:bg-secondary"
-                href={item.href}
-              >
-                <Icon name={item.icon} size={15} class="opacity-50" aria-hidden="true" />
-                {item.label}
-              </a>
-            ))}
+            {navItems.map((item) => <a
+              class="flex items-center gap-2.5 border-b border-border/50 px-3 py-3 text-foreground no-underline transition-colors hover:bg-secondary"
+              href={item.href}
+            >
+              <Icon name={item.icon} size={15} class="opacity-50" aria-hidden="true" />
+              {item.label}
+            </a>)}
             <a
               class="github-nav-button flex items-center gap-2.5 border-b border-border/50 px-3 py-3 text-foreground no-underline transition-colors hover:bg-secondary"
               href={REPO_URL}
@@ -122,12 +128,12 @@ const navItems = [
                 <Icon name="star" size={15} class="github-nav-button__star" fill="currentColor" />
               </span>
               {REPO_SLUG}
-              {hasStars && (
-                <span class="ml-auto flex items-center gap-1 text-xs text-muted-foreground">
-                  <Icon name="star" size={12} fill="currentColor" aria-hidden="true" />
-                  {stars}
-                </span>
-              )}
+              {hasStars && <span
+                class="ml-auto flex items-center gap-1 text-xs text-muted-foreground"
+              >
+                <Icon name="star" size={12} fill="currentColor" aria-hidden="true" />
+                {stars}
+              </span>}
             </a>
             <a
               class="flex items-center gap-2.5 px-3 py-3 text-foreground no-underline transition-colors hover:bg-secondary"

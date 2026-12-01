@@ -45,7 +45,8 @@ export const ui = {
   'zh-cn': {
     // Site meta
     'site.title': 'Bub | 轻量的 Agent 运行时，以插件自由组合',
-    'site.description': 'Bub 是轻量的 Agent 运行时，以插件自由组合。开箱即用，再按需定制模型执行、记忆和消息渠道。',
+    'site.description':
+      'Bub 是轻量的 Agent 运行时，以插件自由组合。开箱即用，再按需定制模型执行、记忆和消息渠道。',
 
     // Nav
     'nav.docs': '文档',

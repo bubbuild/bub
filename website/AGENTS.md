@@ -27,7 +27,7 @@ Site pages take their prefix from `src/i18n/utils.ts`. Do not put landing text i
 
 `Astro.locals.t` reads Starlight UI strings. `Astro.locals.starlightRoute` throws on a site page. On site pages, call `useTranslations()`.
 
-The landing page sets `prerender` to `false`. The blog routes are static. Starlight docs stay pre-rendered. Keep `disable404Route: true`.
+The landing page, blog routes, and Starlight docs are all pre-rendered. Keep `disable404Route: true`.
 
 A new locale needs all of these items:
 

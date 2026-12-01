@@ -38,9 +38,9 @@ server state. The generated Worker should have only the `ASSETS` binding, with
 no automatically provisioned `SESSION` KV namespace. Verify this with
 `pnpm wrangler versions upload --dry-run` after building.
 
-GitHub repo stats are snapshotted during `pnpm build` into
-`src/data/github-snapshot.ts`. The Worker does not call the GitHub API at
-runtime, so `GITHUB_TOKEN` only needs to exist as a build secret.
+GitHub repo stats are fetched at build time by the `github` Content Layer
+collection in `src/content.config.ts`. The Worker does not call the GitHub API
+at runtime, so `GITHUB_TOKEN` only needs to exist as a build secret.
 
 The repo also includes [public/.assetsignore](./public/.assetsignore) for the
 SSR Worker build:

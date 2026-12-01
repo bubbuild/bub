@@ -43,14 +43,27 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
   <div class="relative mx-auto max-w-6xl px-5 md:px-8">
     <div class="flex flex-col gap-12 md:flex-row md:items-start md:gap-16 lg:gap-24">
       <div class="md:w-[42%] md:shrink-0">
-        <SectionHeading eyebrow={eyebrow} heading={heading} body={description} class="mb-0 max-w-none" />
+        <SectionHeading
+          eyebrow={eyebrow}
+          heading={heading}
+          body={description}
+          class="mb-0 max-w-none"
+        />
       </div>
 
       <div class="hook-flow relative flex-1" data-hook-flow>
-        <div class="hook-flow-inner relative mx-auto" style={`aspect-ratio: ${VB_W} / ${VB_H}; max-width: 460px;`}>
+        <div
+          class="hook-flow-inner relative mx-auto"
+          style={`aspect-ratio: ${VB_W} / ${VB_H}; max-width: 460px;`}
+        >
           <div class="hook-grid" aria-hidden="true"></div>
 
-          <svg class="absolute inset-0 h-full w-full" viewBox={`0 0 ${VB_W} ${VB_H}`} fill="none" aria-hidden="true">
+          <svg
+            class="absolute inset-0 h-full w-full"
+            viewBox={`0 0 ${VB_W} ${VB_H}`}
+            fill="none"
+            aria-hidden="true"
+          >
             <defs>
               <!-- Tracks need end-fades; keep the animating subtree out of a CSS mask -->
               <linearGradient
@@ -69,7 +82,12 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
             </defs>
 
             <g class="hook-paths-desktop">
-              <path d={pathD} stroke="url(#hook-track-fade)" stroke-width="1.5" stroke-dasharray="6 4" />
+              <path
+                d={pathD}
+                stroke="url(#hook-track-fade)"
+                stroke-width="1.5"
+                stroke-dasharray="6 4"
+              />
               <path
                 d={pathD}
                 stroke="var(--primary)"
@@ -82,7 +100,12 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
             </g>
 
             <g class="hook-paths-mobile">
-              <path d={straightPathD} stroke="url(#hook-track-fade)" stroke-width="1.5" stroke-dasharray="6 4" />
+              <path
+                d={straightPathD}
+                stroke="url(#hook-track-fade)"
+                stroke-width="1.5"
+                stroke-dasharray="6 4"
+              />
               <path
                 d={straightPathD}
                 stroke="var(--primary)"
@@ -101,31 +124,31 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
               cy="0"
               fill="var(--primary)"
               style="opacity: 0; visibility: hidden; will-change: transform"
-              data-hook-dot></circle>
+              data-hook-dot
+            ></circle>
             <circle
               r="3"
               cx="0"
               cy="0"
               fill="var(--primary)"
               style="opacity: 0; visibility: hidden; will-change: transform"
-              data-hook-dot-trail></circle>
+              data-hook-dot-trail
+            ></circle>
           </svg>
 
           {hookStages.map((stage, i) => {
             const yPct = (((FIRST_Y + i * SPACING) / VB_H) * 100).toFixed(2);
             const xPct = ((nodeCoords[i].x / VB_W) * 100).toFixed(2);
-            return (
-              <div
-                class="hook-node absolute z-10"
-                data-hook-node={i}
-                style={`top:${yPct}%;left:${xPct}%;transform:translate(-50%,-50%);`}
-              >
-                <div class="hook-card">
-                  <span class="hook-card-name">{stage.name}()</span>
-                  <span class="hook-card-note">{stage.note}</span>
-                </div>
+            return <div
+              class="hook-node absolute z-10"
+              data-hook-node={i}
+              style={`top:${yPct}%;left:${xPct}%;transform:translate(-50%,-50%);`}
+            >
+              <div class="hook-card">
+                <span class="hook-card-name">{stage.name}()</span>
+                <span class="hook-card-note">{stage.note}</span>
               </div>
-            );
+            </div>;
           })}
         </div>
       </div>
@@ -143,7 +166,13 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
     background-size: 18px 18px;
     opacity: 0.18;
     /* Static layer only — masking a repainting subtree costs a re-composite per frame */
-    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 93%, transparent 100%);
+    -webkit-mask-image: linear-gradient(
+      to bottom,
+      transparent 0%,
+      black 7%,
+      black 93%,
+      transparent 100%
+    );
     mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 93%, transparent 100%);
   }
 
@@ -470,7 +499,10 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
         }
 
         const v = elapsed / cycleMs;
-        const sampleIndex = Math.min(PATH_SAMPLE_COUNT, Math.max(0, Math.round(v * PATH_SAMPLE_COUNT)));
+        const sampleIndex = Math.min(
+          PATH_SAMPLE_COUNT,
+          Math.max(0, Math.round(v * PATH_SAMPLE_COUNT)),
+        );
         const sample = samples[sampleIndex];
 
         dot!.style.transform = `translate(${sample.x}px, ${sample.y}px)`;

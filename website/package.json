@@ -7,39 +7,39 @@
     "node": "^22.19.0 || >=24.0.0"
   },
   "scripts": {
-    "generate:github-snapshot": "node ./scripts/generate-github-snapshot.mjs",
-    "predev": "pnpm run generate:github-snapshot",
     "dev": "astro dev",
-    "prebuild": "pnpm run generate:github-snapshot",
     "build": "astro build",
-    "preview": "wrangler dev"
+    "preview": "wrangler dev",
+    "check": "astro check",
+    "fmt": "oxfmt",
+    "fmt:check": "oxfmt --check"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.3.4",
-    "@astrojs/markdown-satteri": "^0.4.3",
-    "@astrojs/starlight": "^0.42.6",
+    "@astrojs/cloudflare": "^14.4.9",
+    "@astrojs/markdown-satteri": "^0.4.10",
+    "@astrojs/starlight": "^0.43.2",
     "@astrojs/starlight-tailwind": "^5.0.0",
     "@expressive-code/plugin-collapsible-sections": "^0.44.4",
     "@expressive-code/plugin-line-numbers": "^0.44.4",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
-    "@fontsource-variable/outfit": "^5.3.0",
     "@fontsource/noto-sans-sc": "^5.3.1",
     "@fontsource/outfit": "^5.3.0",
-    "@tailwindcss/vite": "^4.3.3",
-    "astro": "^7.4.7",
-    "clsx": "^2.1.1",
-    "motion": "^14.1.0",
-    "pele": "1.6.0",
-    "satori": "^0.47.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "astro": "^7.4.13",
+    "motion": "^14.14.0",
+    "pele": "^1.13.0",
+    "satori": "^0.63.2",
     "sharp": "^0.35.5",
     "starlight-llms-txt": "^0.12.0",
-    "starlight-page-actions": "^0.7.1",
-    "tailwind-merge": "^3.7.0"
+    "starlight-page-actions": "^0.7.1"
   },
   "devDependencies": {
-    "@lucide/astro": "^1.55.0",
-    "satteri": "^0.10.5",
-    "tailwindcss": "^4.3.3",
-    "wrangler": "^4.149.0"
+    "@astrojs/check": "^0.9.12",
+    "@astrojs/compiler-rs": "^0.5.3",
+    "@lucide/astro": "^1.83.0",
+    "oxfmt": "^0.80.0",
+    "satteri": "^0.11.7",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^6.0.3",
+    "wrangler": "~4.168.0"
   }
 }

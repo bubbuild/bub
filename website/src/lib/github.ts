@@ -1,4 +1,4 @@
-import repoStatsSnapshot from '@/data/github-snapshot';
+import { getEntry } from 'astro:content';
 
 export const REPO_OWNER = 'bubbuild';
 export const REPO_NAME = 'bub';
@@ -20,8 +20,20 @@ export interface RepoStats {
   contributors: GitHubContributor[];
 }
 
-export function getRepoStats(): RepoStats {
-  return repoStatsSnapshot;
+const EMPTY_REPO_STATS: RepoStats = {
+  stars: 0,
+  starsFormatted: undefined,
+  contributors: [],
+};
+
+export async function getRepoStats(): Promise<RepoStats> {
+  const entry = await getEntry('github', 'stats');
+  if (!entry) return EMPTY_REPO_STATS;
+  return {
+    stars: entry.data.stars,
+    starsFormatted: entry.data.starsFormatted,
+    contributors: entry.data.contributors,
+  };
 }
 
 export function gitHubAvatarUrl(username: string | undefined, size = 80): string | undefined {

@@ -11,17 +11,15 @@ const { eyebrow, heading, body, align = 'left', class: className }: Props = Astr
 ---
 
 <div class:list={[align === 'center' && 'mx-auto text-center', 'mb-12 max-w-2xl', className]}>
-  {eyebrow && <p class="mb-4 font-mono text-xs uppercase tracking-widest text-muted-foreground">{eyebrow}</p>}
-  {heading && (
-    <h2 class="text-[clamp(1.8rem,4vw,2.75rem)] font-extrabold leading-[1.1] tracking-tight text-foreground">
-      {heading}
-    </h2>
-  )}
-  {body && body.length > 0 && (
-    <div class="mt-4 space-y-3">
-      {body.map((text) => (
-        <p class="text-[0.95rem] leading-relaxed text-muted-foreground">{text}</p>
-      ))}
-    </div>
-  )}
+  {eyebrow && <p class="mb-4 font-mono text-xs tracking-widest text-muted-foreground uppercase">
+    {eyebrow}
+  </p>}
+  {heading && <h2
+    class="text-[clamp(1.8rem,4vw,2.75rem)] leading-[1.1] font-extrabold tracking-tight text-foreground"
+  >
+    {heading}
+  </h2>}
+  {body && body.length > 0 && <div class="mt-4 space-y-3">
+    {body.map((text) => <p class="text-[0.95rem] leading-relaxed text-muted-foreground">{text}</p>)}
+  </div>}
 </div>

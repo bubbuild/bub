@@ -16,7 +16,7 @@ export interface PageMeta {
 interface FontEntry {
   name: string;
   data: ArrayBuffer;
-  weight: number;
+  weight: 400 | 700;
   style: 'normal';
 }
 
@@ -40,7 +40,10 @@ function parseUnicodeRange(range: string): Array<[number, number]> {
     .map((part) => {
       const m = part.trim().match(/^U\+([0-9A-Fa-f]+)(?:-([0-9A-Fa-f]+))?$/);
       if (!m) return null;
-      return [parseInt(m[1], 16), m[2] ? parseInt(m[2], 16) : parseInt(m[1], 16)] as [number, number];
+      return [parseInt(m[1], 16), m[2] ? parseInt(m[2], 16) : parseInt(m[1], 16)] as [
+        number,
+        number,
+      ];
     })
     .filter(Boolean) as Array<[number, number]>;
 }
@@ -206,10 +209,7 @@ function cardMarkup(title: string, description: string, logoSrc: string, fontFam
   };
 }
 
-export async function generateOgImage(
-  page: PageMeta,
-  fontsResult: FontsResult,
-): Promise<Buffer> {
+export async function generateOgImage(page: PageMeta, fontsResult: FontsResult): Promise<Buffer> {
   const svg = await satori(
     cardMarkup(page.title, page.description, getLogoDataUri(), fontsResult.fontFamily),
     { width: 1200, height: 630, fonts: fontsResult.entries },

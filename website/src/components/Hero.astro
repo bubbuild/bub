@@ -44,20 +44,24 @@ class MyPlugin:
         return reply.text`;
 ---
 
-<section class="pb-20 pt-14 md:pb-28 md:pt-20" aria-label="Hero">
+<section class="pt-14 pb-20 md:pt-20 md:pb-28" aria-label="Hero">
   <div class="mx-auto max-w-6xl px-5 md:px-8">
     <div class="grid items-center gap-12 lg:grid-cols-2 lg:gap-14">
       <!-- Left: text -->
       <div class="min-w-0">
         <!-- Badge -->
-        <div class="inline-flex items-center gap-2 border border-border bg-secondary/40 px-3 py-1.5 font-mono text-[0.6rem] uppercase leading-none tracking-widest text-muted-foreground md:text-[0.8rem]">
+        <div
+          class="inline-flex items-center gap-2 border border-border bg-secondary/40 px-3 py-1.5 font-mono text-[0.6rem] leading-none tracking-widest text-muted-foreground uppercase md:text-[0.8rem]"
+        >
           <Icon name="cpu" size={11} class="opacity-60" aria-hidden="true" />
           {badge}
         </div>
 
         <!-- Slogan -->
         <div class="mt-8 flex items-start gap-4">
-          <h1 class="text-[clamp(2.2rem,5.5vw,3.8rem)] font-bold leading-[1.1] tracking-tight text-foreground">
+          <h1
+            class="text-[clamp(2.2rem,5.5vw,3.8rem)] leading-[1.1] font-bold tracking-tight text-foreground"
+          >
             {title}
           </h1>
         </div>
@@ -65,11 +69,9 @@ class MyPlugin:
         <p class="mt-6 max-w-xl text-[1.05rem] leading-7 text-muted-foreground">{description}</p>
 
         <!-- Contributors -->
-        {hasContributors && (
-          <div class="mt-6">
-            <Contributors label={contributorsLabel} contributors={contributors} />
-          </div>
-        )}
+        {hasContributors && <div class="mt-6">
+          <Contributors label={contributorsLabel} contributors={contributors} />
+        </div>}
 
         <!-- CTAs -->
         <div class="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -83,8 +85,16 @@ class MyPlugin:
       </div>
 
       <!-- Right: code editor -->
-      <div class="hero-terminal min-w-0 overflow-hidden border border-border shadow-[var(--site-shadow-elevated)]">
-        <Code code={exampleCode} lang="python" title="hooks.py" frame="code" class="site-code-block site-code-block--no-copy" />
+      <div
+        class="hero-terminal min-w-0 overflow-hidden border border-border shadow-[var(--site-shadow-elevated)]"
+      >
+        <Code
+          code={exampleCode}
+          lang="python"
+          title="hooks.py"
+          frame="code"
+          class="site-code-block site-code-block--no-copy"
+        />
       </div>
     </div>
   </div>

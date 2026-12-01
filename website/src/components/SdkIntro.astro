@@ -10,7 +10,16 @@ interface Props extends SdkIntroData {
   apiHref: string;
 }
 
-const { eyebrow, heading, description, highlights, primaryLabel, secondaryLabel, docsHref, apiHref } = Astro.props;
+const {
+  eyebrow,
+  heading,
+  description,
+  highlights,
+  primaryLabel,
+  secondaryLabel,
+  docsHref,
+  apiHref,
+} = Astro.props;
 
 const exampleCode = `import republic
 from bub.core import Agent
@@ -39,20 +48,27 @@ async with republic.get_model("openai:gpt-5-mini") as model:
   <div class="mx-auto max-w-6xl px-5 md:px-8">
     <div class="grid items-center gap-12 lg:grid-cols-2 lg:gap-16">
       <div>
-        <SectionHeading eyebrow={eyebrow} heading={heading} body={description} class="mb-0 max-w-none" />
+        <SectionHeading
+          eyebrow={eyebrow}
+          heading={heading}
+          body={description}
+          class="mb-0 max-w-none"
+        />
 
         <ul class="mt-8 space-y-4">
-          {highlights.map((highlight) => (
-            <li>
-              <div class="flex items-center gap-3">
-                <span class="inline-flex h-7 w-7 shrink-0 items-center justify-center border border-border bg-secondary/50 text-primary">
-                  <Icon name={highlight.icon} size={14} aria-hidden="true" />
-                </span>
-                <h3 class="text-sm font-semibold leading-none text-foreground">{highlight.title}</h3>
-              </div>
-              <p class="mt-2 pl-10 text-sm leading-relaxed text-muted-foreground">{highlight.description}</p>
-            </li>
-          ))}
+          {highlights.map((highlight) => <li>
+            <div class="flex items-center gap-3">
+              <span
+                class="inline-flex h-7 w-7 shrink-0 items-center justify-center border border-border bg-secondary/50 text-primary"
+              >
+                <Icon name={highlight.icon} size={14} aria-hidden="true" />
+              </span>
+              <h3 class="text-sm leading-none font-semibold text-foreground">{highlight.title}</h3>
+            </div>
+            <p class="mt-2 pl-10 text-sm leading-relaxed text-muted-foreground">
+              {highlight.description}
+            </p>
+          </li>)}
         </ul>
 
         <div class="mt-8 flex flex-col gap-3 sm:flex-row">
@@ -65,8 +81,17 @@ async with republic.get_model("openai:gpt-5-mini") as model:
         </div>
       </div>
 
-      <div class="sdk-terminal min-w-0 overflow-hidden border border-border bg-card shadow-[var(--site-shadow-elevated)]">
-        <Code code={exampleCode} lang="python" title="agent.py" frame="code" class="site-code-block site-code-block--no-copy" wrap />
+      <div
+        class="sdk-terminal min-w-0 overflow-hidden border border-border bg-card shadow-[var(--site-shadow-elevated)]"
+      >
+        <Code
+          code={exampleCode}
+          lang="python"
+          title="agent.py"
+          frame="code"
+          class="site-code-block site-code-block--no-copy"
+          wrap
+        />
       </div>
     </div>
   </div>

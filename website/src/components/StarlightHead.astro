@@ -1,0 +1,8 @@
+---
+import DefaultHead from '@astrojs/starlight/components/Head.astro';
+import { Font } from 'astro:assets';
+---
+
+<DefaultHead><slot /></DefaultHead>
+<Font cssVariable="--font-outfit" preload />
+<Font cssVariable="--font-jetbrains-mono" preload />

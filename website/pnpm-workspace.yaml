@@ -5,18 +5,10 @@ engineStrict: true
 # frozen install also fails while any lockfile entry is younger.
 minimumReleaseAge: 4320
 
-# Allow the pinned Pele release used for this migration.
-minimumReleaseAgeExclude:
-  - pele@1.6.0
-
 # Patch pinned transitive dependencies until upstream adopts these fixes.
 overrides:
   # https://github.com/advisories/GHSA-px8p-9vwx-vf98
   satori>fflate: ^0.7.5
-  # https://github.com/advisories/GHSA-3wwx-pv8p-q78v
-  miniflare>undici: ^7.29.1
-  # https://github.com/advisories/GHSA-wq5f-xc86-pv6w
-  miniflare>sharp: ^0.35.5
 
 # Packages that are not listed here keep their install scripts disabled.
 allowBuilds:

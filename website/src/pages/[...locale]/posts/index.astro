@@ -1,10 +1,6 @@
 ---
 import { getCollection } from 'astro:content';
-import {
-  getPostSlug,
-  getStaticLocalePaths,
-  useTranslations,
-} from '@/i18n/utils';
+import { getPostSlug, getStaticLocalePaths, useTranslations } from '@/i18n/utils';
 import PostCard from '@/components/ui/PostCard.astro';
 import PostListLayout from '@/layouts/PostListLayout.astro';
 import type { Locale } from '@/i18n/ui';
@@ -21,12 +17,11 @@ const posts = (await getCollection('posts', ({ data }) => data.locale === locale
 );
 ---
 
-<PostListLayout
-  title={`${t('posts.title')} | Bub`}
-  description={t('posts.description')}
->
+<PostListLayout title={`${t('posts.title')} | Bub`} description={t('posts.description')}>
   <header class="mb-14" data-reveal>
-    <h1 class="mb-3 text-3xl font-bold tracking-tight text-foreground md:text-4xl">{t('posts.title')}</h1>
+    <h1 class="mb-3 text-3xl font-bold tracking-tight text-foreground md:text-4xl">
+      {t('posts.title')}
+    </h1>
     <p class="text-muted-foreground">{t('posts.description')}</p>
   </header>
 

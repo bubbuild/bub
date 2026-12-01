@@ -3,12 +3,17 @@ import test from 'node:test';
 import { markdownToHtml } from 'satteri';
 import { pelePlugin } from '../src/integrations/pele.mjs';
 
-const renderMarkdown = async (source) => (await markdownToHtml(source, {
-  mdastPlugins: [pelePlugin],
-})).html;
+const renderMarkdown = async (source) =>
+  (
+    await markdownToHtml(source, {
+      mdastPlugins: [pelePlugin],
+    })
+  ).html;
 
 test('renders Mermaid fences as SVG', async () => {
-  const html = await renderMarkdown('```mermaid\nflowchart LR\n A{"Ready?"} --> B["One<br/>Two & three"]\n```');
+  const html = await renderMarkdown(
+    '```mermaid\nflowchart LR\n A{"Ready?"} --> B["One<br/>Two & three"]\n```',
+  );
   assert.match(html, /<svg/);
   assert.match(html, /Ready\?/);
 });

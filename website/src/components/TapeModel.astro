@@ -21,10 +21,35 @@ const tapeEntries: TapeEntry[] = [
   { ts: '14:32:02', kind: 'event', op: 'build_prompt', key: 'e_102', value: 'system + 12 msgs' },
   { ts: '14:32:04', kind: 'event', op: 'model_reply', key: 'e_103', value: '"Hooks are pluggy…"' },
   { ts: '14:32:04', kind: 'event', op: 'tool_call', key: 'e_104', value: 'read_docs("hooks")' },
-  { ts: '14:32:05', kind: 'event', op: 'tool_result', key: 'e_105', value: '{ok: true, lines: 47}' },
-  { ts: '14:32:06', kind: 'anchor', op: 'handoff', key: 'a_001', value: 'phase → correction, owner: agent' },
-  { ts: '14:32:06', kind: 'event', op: 'correction', key: 'e_106', value: 'supersedes e_103', corrects: 'e_103' },
-  { ts: '14:32:07', kind: 'event', op: 'model_reply', key: 'e_107', value: '"Updated: Hooks use pluggy…"' },
+  {
+    ts: '14:32:05',
+    kind: 'event',
+    op: 'tool_result',
+    key: 'e_105',
+    value: '{ok: true, lines: 47}',
+  },
+  {
+    ts: '14:32:06',
+    kind: 'anchor',
+    op: 'handoff',
+    key: 'a_001',
+    value: 'phase → correction, owner: agent',
+  },
+  {
+    ts: '14:32:06',
+    kind: 'event',
+    op: 'correction',
+    key: 'e_106',
+    value: 'supersedes e_103',
+    corrects: 'e_103',
+  },
+  {
+    ts: '14:32:07',
+    kind: 'event',
+    op: 'model_reply',
+    key: 'e_107',
+    value: '"Updated: Hooks use pluggy…"',
+  },
   { ts: '14:32:08', kind: 'event', op: 'save_state', key: 'e_108', value: 'tape flushed ✓' },
 ];
 
@@ -38,23 +63,31 @@ const COL_COUNT = 5;
     <div class="grid items-start gap-10 lg:grid-cols-2 lg:gap-16">
       <!-- ── Tape visualization ── -->
       <div class="relative order-2 lg:order-1" data-tape-viz>
-        <div class="overflow-hidden border border-border bg-card shadow-[var(--site-shadow-elevated)]">
+        <div
+          class="overflow-hidden border border-border bg-card shadow-[var(--site-shadow-elevated)]"
+        >
           <!-- Title bar -->
-          <div class="flex items-center justify-between border-b border-border px-4 py-2.5 sm:px-5 sm:py-3">
-            <span class="font-mono text-[0.65rem] text-muted-foreground/60">~/.bub/tapes/session_a1b2</span>
+          <div
+            class="flex items-center justify-between border-b border-border px-4 py-2.5 sm:px-5 sm:py-3"
+          >
+            <span class="font-mono text-[0.65rem] text-muted-foreground/60"
+              >~/.bub/tapes/session_a1b2</span
+            >
             <div class="flex items-center gap-1.5">
               <span
                 class="tape-live-dot inline-block h-[6px] w-[6px] rounded-full bg-[var(--site-accent-live)] shadow-[0_0_6px_var(--site-accent-live-shadow)]"
                 aria-hidden="true"
               ></span>
-              <span class="tape-live-label font-mono text-[0.55rem] uppercase tracking-wider">live</span>
+              <span class="tape-live-label font-mono text-[0.55rem] tracking-wider uppercase"
+                >live</span
+              >
             </div>
           </div>
 
           <!-- Tape log table -->
           <div class="relative overflow-x-auto overflow-y-hidden">
             <div
-              class="tape-scan absolute inset-x-0 top-0 h-px z-10 pointer-events-none opacity-0"
+              class="tape-scan pointer-events-none absolute inset-x-0 top-0 z-10 h-px opacity-0"
               data-tape-scan
               aria-hidden="true"
             ></div>
@@ -75,30 +108,30 @@ const COL_COUNT = 5;
                 <tr data-tape-header class="opacity-0">
                   <th
                     scope="col"
-                    class="px-[0.65rem] py-2 text-[0.5rem] font-medium uppercase tracking-[0.1em] text-left whitespace-nowrap text-muted-foreground opacity-40 border-b border-border max-sm:hidden"
+                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40 max-sm:hidden"
                   >
                     time
                   </th>
                   <th
                     scope="col"
-                    class="px-[0.65rem] py-2 text-[0.5rem] font-medium uppercase tracking-[0.1em] text-left whitespace-nowrap text-muted-foreground opacity-40 border-b border-border"
+                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40"
                     aria-label="kind"
                   ></th>
                   <th
                     scope="col"
-                    class="px-[0.65rem] py-2 text-[0.5rem] font-medium uppercase tracking-[0.1em] text-left whitespace-nowrap text-muted-foreground opacity-40 border-b border-border"
+                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40"
                   >
                     op
                   </th>
                   <th
                     scope="col"
-                    class="px-[0.65rem] py-2 text-[0.5rem] font-medium uppercase tracking-[0.1em] text-left whitespace-nowrap text-muted-foreground opacity-40 border-b border-border max-sm:hidden"
+                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40 max-sm:hidden"
                   >
                     key
                   </th>
                   <th
                     scope="col"
-                    class="px-[0.65rem] py-2 text-[0.5rem] font-medium uppercase tracking-[0.1em] text-left whitespace-nowrap text-muted-foreground opacity-40 border-b border-border"
+                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40"
                   >
                     payload
                   </th>
@@ -107,36 +140,50 @@ const COL_COUNT = 5;
               <tbody>
                 {tapeEntries.map((entry, i) =>
                   entry.kind === 'anchor' ? (
-                    <tr class="opacity-0 translate-y-2" data-tape-row={i} data-kind="anchor">
+                    <tr class="translate-y-2 opacity-0" data-tape-row={i} data-kind="anchor">
                       <td colspan={COL_COUNT} class="px-[0.65rem] py-[0.55rem]">
                         <div class="flex items-center gap-2">
-                          <span class="h-px flex-1 bg-[var(--site-accent-signal-rule)]" aria-hidden="true"></span>
-                          <span class="tape-anchor-badge inline-flex items-center gap-[0.35rem] border border-[var(--site-accent-signal-border)] bg-[var(--site-accent-signal-bg)] px-[0.6rem] py-[0.2rem] transition-shadow duration-[400ms]">
+                          <span
+                            class="h-px flex-1 bg-[var(--site-accent-signal-rule)]"
+                            aria-hidden="true"
+                          ></span>
+                          <span
+                            class="tape-anchor-badge inline-flex items-center gap-[0.35rem] border border-[var(--site-accent-signal-border)] bg-[var(--site-accent-signal-bg)] px-[0.6rem] py-[0.2rem] transition-shadow duration-[400ms]"
+                          >
                             <Icon name="anchor" size={10} class="text-primary" aria-hidden="true" />
-                            <span class="font-mono text-[0.58rem] font-semibold uppercase tracking-[0.05em] text-primary">
+                            <span
+                              class="font-mono text-[0.58rem] font-semibold tracking-[0.05em] text-primary uppercase"
+                            >
                               {entry.op}
                             </span>
-                            <span class="font-mono text-[0.5rem] text-primary/50 max-sm:hidden">{entry.value}</span>
+                            <span class="font-mono text-[0.5rem] text-primary/50 max-sm:hidden"
+                              >{entry.value}</span
+                            >
                           </span>
-                          <span class="h-px flex-1 bg-[var(--site-accent-signal-rule)]" aria-hidden="true"></span>
+                          <span
+                            class="h-px flex-1 bg-[var(--site-accent-signal-rule)]"
+                            aria-hidden="true"
+                          ></span>
                         </div>
                       </td>
                     </tr>
                   ) : (
                     <tr
-                      class="opacity-0 translate-y-2"
+                      class="translate-y-2 opacity-0"
                       data-tape-row={i}
                       data-kind="event"
                       data-key={entry.key}
                       data-corrects={entry.corrects ?? ''}
                     >
-                      <td class="px-[0.65rem] py-[0.38rem] whitespace-nowrap align-middle tabular-nums text-muted-foreground opacity-35 max-sm:hidden">
+                      <td
+                        class="px-[0.65rem] py-[0.38rem] align-middle whitespace-nowrap text-muted-foreground tabular-nums opacity-35 max-sm:hidden"
+                      >
                         {entry.ts}
                       </td>
-                      <td class="py-[0.38rem] px-0 whitespace-nowrap align-middle text-center">
+                      <td class="px-0 py-[0.38rem] text-center align-middle whitespace-nowrap">
                         <span
                           class:list={[
-                            'inline-block w-[5px] h-[5px] rounded-full align-middle',
+                            'inline-block h-[5px] w-[5px] rounded-full align-middle',
                             entry.corrects
                               ? 'bg-primary shadow-[0_0_6px_var(--site-accent-signal-emphasis)]'
                               : 'bg-muted-foreground opacity-25',
@@ -146,21 +193,25 @@ const COL_COUNT = 5;
                       </td>
                       <td
                         class:list={[
-                          'tape-td--op px-[0.65rem] py-[0.38rem] whitespace-nowrap align-middle font-medium',
+                          'tape-td--op px-[0.65rem] py-[0.38rem] align-middle font-medium whitespace-nowrap',
                           entry.corrects ? 'text-primary' : 'text-foreground',
                         ]}
                       >
                         {entry.op}
                       </td>
-                      <td class="px-[0.65rem] py-[0.38rem] whitespace-nowrap align-middle text-[0.56rem] text-muted-foreground opacity-40 max-sm:hidden">
+                      <td
+                        class="px-[0.65rem] py-[0.38rem] align-middle text-[0.56rem] whitespace-nowrap text-muted-foreground opacity-40 max-sm:hidden"
+                      >
                         {entry.key}
                       </td>
-                      <td class="tape-td--payload px-[0.65rem] py-[0.38rem] whitespace-nowrap align-middle text-muted-foreground opacity-70 max-w-[170px] overflow-hidden text-ellipsis max-sm:max-w-[120px]">
-                        {entry.corrects && (
-                          <span class="mr-1 border-b border-dashed border-[var(--site-accent-signal-dashed)] pb-px text-[0.56rem] text-primary/70">
-                            ← {entry.corrects}
-                          </span>
-                        )}
+                      <td
+                        class="tape-td--payload max-w-[170px] overflow-hidden px-[0.65rem] py-[0.38rem] align-middle text-ellipsis whitespace-nowrap text-muted-foreground opacity-70 max-sm:max-w-[120px]"
+                      >
+                        {entry.corrects && <span
+                          class="mr-1 border-b border-dashed border-[var(--site-accent-signal-dashed)] pb-px text-[0.56rem] text-primary/70"
+                        >
+                          ← {entry.corrects}
+                        </span>}
                         <span>{entry.value}</span>
                       </td>
                     </tr>
@@ -172,7 +223,10 @@ const COL_COUNT = 5;
 
           <!-- Live cursor -->
           <div class="flex items-center gap-2 px-[0.65rem] py-[0.45rem] opacity-0" data-tape-cursor>
-            <span class="tape-cursor-line inline-block w-[1.5px] h-[13px] bg-primary" aria-hidden="true"></span>
+            <span
+              class="tape-cursor-line inline-block h-[13px] w-[1.5px] bg-primary"
+              aria-hidden="true"
+            ></span>
             <span class="font-mono text-[0.5rem] text-primary/40">awaiting next entry…</span>
           </div>
 
@@ -183,7 +237,9 @@ const COL_COUNT = 5;
           >
             <div class="flex items-center gap-[0.35rem]">
               <Icon name="layers" size={11} class="text-primary/70" aria-hidden="true" />
-              <span class="font-semibold uppercase tracking-[0.06em] text-primary/70">view assembled</span>
+              <span class="font-semibold tracking-[0.06em] text-primary/70 uppercase"
+                >view assembled</span
+              >
             </div>
             <div class="flex items-center gap-[0.35rem] text-muted-foreground opacity-55">
               <span>{entryCount} facts</span>
@@ -195,11 +251,17 @@ const COL_COUNT = 5;
           </div>
 
           <!-- Status bar -->
-          <div class="flex flex-wrap items-center gap-2 px-3 py-[0.55rem] border-t border-border font-mono">
-            <span class="inline-flex items-center bg-[var(--site-accent-signal-bg-strong)] px-[0.4rem] py-[0.1rem] text-[0.56rem] font-bold text-primary">
+          <div
+            class="flex flex-wrap items-center gap-2 border-t border-border px-3 py-[0.55rem] font-mono"
+          >
+            <span
+              class="inline-flex items-center bg-[var(--site-accent-signal-bg-strong)] px-[0.4rem] py-[0.1rem] text-[0.56rem] font-bold text-primary"
+            >
               {entryCount + anchorCount} entries
             </span>
-            <span class="text-[0.56rem] text-muted-foreground opacity-55">{anchorCount} anchor</span>
+            <span class="text-[0.56rem] text-muted-foreground opacity-55"
+              >{anchorCount} anchor</span
+            >
             <span class="text-[0.52rem] text-muted-foreground opacity-35">·</span>
             <span class="text-[0.52rem] text-muted-foreground opacity-35">append-only</span>
           </div>
@@ -208,7 +270,12 @@ const COL_COUNT = 5;
 
       <!-- ── Text content ── -->
       <div class="order-1 lg:order-2">
-        <SectionHeading eyebrow={eyebrow} heading={heading} body={description} class="mb-0 max-w-none" />
+        <SectionHeading
+          eyebrow={eyebrow}
+          heading={heading}
+          body={description}
+          class="mb-0 max-w-none"
+        />
         <a
           href="https://tape.systems/"
           target="_blank"
@@ -336,7 +403,7 @@ const COL_COUNT = 5;
     let controls: Array<{ stop: () => void }> = [];
 
     function setRunning(running: boolean) {
-      viz.toggleAttribute('data-tape-running', running);
+      viz!.toggleAttribute('data-tape-running', running);
     }
 
     function sched(fn: () => void, ms: number) {
@@ -415,7 +482,11 @@ const COL_COUNT = 5;
           sched(() => {
             const badge = row.querySelector('.tape-anchor-badge') as HTMLElement | null;
             if (badge) {
-              runAnimation(badge, { scale: [0.85, 1.05, 1] }, { duration: 0.55, ease: [0.22, 1, 0.36, 1] });
+              runAnimation(
+                badge,
+                { scale: [0.85, 1.05, 1] },
+                { duration: 0.55, ease: [0.22, 1, 0.36, 1] },
+              );
               row.classList.add('tape-anchor-glow');
               sched(() => row.classList.remove('tape-anchor-glow'), 1500);
             }
@@ -425,7 +496,7 @@ const COL_COUNT = 5;
         if (row.dataset.corrects) {
           sched(() => {
             const key = row.dataset.corrects!;
-            const superseded = viz.querySelector(`[data-key="${key}"]`) as HTMLElement | null;
+            const superseded = viz!.querySelector(`[data-key="${key}"]`) as HTMLElement | null;
             if (superseded) superseded.classList.add('tape-row-superseded');
             row.classList.add('tape-row-highlight');
             sched(() => row.classList.remove('tape-row-highlight'), 1400);
@@ -439,7 +510,11 @@ const COL_COUNT = 5;
           const parent = scan?.parentElement;
           if (!scan || !parent) return;
           const h = parent.scrollHeight;
-          runAnimation(scan, { opacity: [0, 0.7, 0.7, 0], y: [0, 0, h, h] }, { duration: 1.3, ease: [0.4, 0, 0.2, 1] });
+          runAnimation(
+            scan,
+            { opacity: [0, 0.7, 0.7, 0], y: [0, 0, h, h] },
+            { duration: 1.3, ease: [0.4, 0, 0.2, 1] },
+          );
         },
         (ENTRANCE_END + 0.15) * 1000,
       );
@@ -455,7 +530,12 @@ const COL_COUNT = 5;
       // ─ Phase 6: view assembly
       sched(
         () => {
-          if (viewEl) runAnimation(viewEl, { opacity: [0, 1], y: [6, 0] }, { duration: 0.5, ease: [0.22, 1, 0.36, 1] });
+          if (viewEl)
+            runAnimation(
+              viewEl,
+              { opacity: [0, 1], y: [6, 0] },
+              { duration: 0.5, ease: [0.22, 1, 0.36, 1] },
+            );
         },
         (ENTRANCE_END + 1.2) * 1000,
       );
