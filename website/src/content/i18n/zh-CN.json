@@ -15,5 +15,6 @@
   "open": "打开",
   "open.chatgpt": "在 ChatGPT 中打开",
   "open.claude": "在 Claude 中打开",
-  "prompt.default": "阅读 {url}，我想围绕这篇文档提问。"
+  "prompt.default": "阅读 {url}，我想围绕这篇文档提问。",
+  "open.githubCopilot": "在 GitHub Copilot 中打开"
 }

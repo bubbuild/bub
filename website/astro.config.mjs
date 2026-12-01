@@ -130,6 +130,7 @@ export default defineConfig({
           actions: {
             chatgpt: true,
             claude: true,
+            githubCopilot: true,
             markdown: true,
           },
         }),
