@@ -129,7 +129,7 @@ class _RunRequest:
     fork_from: Tape | None
     model: str | None
     reasoning_effort: str | None
-    allowed_tools: set[str]
+    allowed_tools: set[str] | None
     allowed_skills: list[str] | None
     instructions: str | None
     timeout_seconds: int | None
@@ -404,7 +404,7 @@ class SubagentManager:
                 async with asyncio.timeout(request.timeout_seconds):
                     stream = await request.agent.run_stream(
                         session_id=task.session_id,
-                        prompt=prompt,
+                        prompt=_child_prompt(request, prompt),
                         state=_child_state(request, task),
                         model=request.model,
                         allowed_tools=request.allowed_tools,
@@ -494,9 +494,19 @@ def _child_state(request: _RunRequest, task: SubagentTask) -> TurnState:
     state = {key: value for key, value in request.base_state.items() if key not in _PARENT_ONLY_STATE_KEYS}
     state["session_id"] = task.session_id
     state["_runtime_thread_id"] = task.thread_id
-    if request.instructions:
+    if request.instructions and request.fork_from is None:
         state[SUBAGENT_INSTRUCTIONS_STATE_KEY] = request.instructions
     return state
+
+
+def _child_prompt(request: _RunRequest, prompt: str | list[dict]) -> str | list[dict]:
+    """Place profile instructions in the user prompt on forked runs so the parent prefix stays cacheable."""
+    if not request.instructions or request.fork_from is None:
+        return prompt
+    block = f"<subagent-instructions>\n{request.instructions}\n</subagent-instructions>"
+    if isinstance(prompt, str):
+        return f"{block}\n\n{prompt}" if prompt else block
+    return [{"type": "text", "text": block}, *prompt]
 
 
 def _channel_message(session_id: str, task_id: str, content: str) -> Any:
@@ -634,13 +644,32 @@ def _get_agent(context: ToolContext) -> BubAgent:
     return cast("BubAgent", context.state["_runtime_agent"])
 
 
-def _child_tool_names(agent: BubAgent, state: TurnState, requested: list[str] | None) -> set[str]:
-    """Resolve the child's tools within the parent's: a child never gets a tool its parent lacks."""
+def _reject_nested_subagent(context: ToolContext) -> None:
+    """Prevent a running subagent from starting or managing nested subagents."""
+    if str(context.state.get("_runtime_thread_id") or "").startswith(SUBAGENT_THREAD_PREFIX):
+        raise RuntimeError("subagents cannot start or manage nested subagents")
+
+
+def _child_tool_names(
+    agent: BubAgent,
+    state: TurnState,
+    requested: list[str] | None,
+    *,
+    inherit_history: bool = False,
+) -> set[str] | None:
+    """Resolve the child's tools within the parent's: a child never gets a tool its parent lacks.
+
+    History-inheriting (``fork``) subagents without an explicit tool subset keep the parent's
+    tool definitions so provider prompt caches reuse the parent's tool/system/message prefix;
+    nested subagent calls are blocked at execution time instead.
+    """
     from bub.builtin.tools import ALLOWED_TOOLS_STATE_KEY, resolve_tool_names
 
     parent_allowed = state.get(ALLOWED_TOOLS_STATE_KEY)
+    if inherit_history and not requested:
+        return None if parent_allowed is None else set(parent_allowed)
     available = [name for name in agent.tools if parent_allowed is None or name in parent_allowed]
-    # Children cannot start or manage subagents.
+    # Non-forked (or explicitly scoped) children cannot start or manage subagents.
     excluded = [name for name in available if name == SUBAGENT_TOOL_NAME or name.startswith("subagent.")]
     return resolve_tool_names(requested or None, exclude=excluded, all_names=available)
 
@@ -702,7 +731,12 @@ async def _build_request(param: SubAgentInput, context: ToolContext) -> tuple[_R
             fork_from=fork_from,
             model=param.model or (profile.model if profile else None),
             reasoning_effort=param.reasoning_effort or (profile.reasoning_effort if profile else None),
-            allowed_tools=_child_tool_names(agent, state, param.allowed_tools or (profile.tools if profile else None)),
+            allowed_tools=_child_tool_names(
+                agent,
+                state,
+                param.allowed_tools or (profile.tools if profile else None),
+                inherit_history=fork_from is not None,
+            ),
             allowed_skills=_child_skill_names(
                 state, param.allowed_skills if param.allowed_skills is not None else profile.skills if profile else None
             ),
@@ -765,6 +799,7 @@ async def run_subagent(param: SubAgentInput, *, context: ToolContext) -> SubAgen
     message. Start several to work in parallel. The sub-agent only sees `prompt` (and, with
     session='fork', the current conversation), so make the prompt self-contained.
     """
+    _reject_nested_subagent(context)
     request, profile = await _build_request(param, context)
     return await _start(
         request,
@@ -786,6 +821,7 @@ async def subagent_wait(
 
     Without task_ids, covers this session's tasks whose results were not read yet.
     """
+    _reject_nested_subagent(context)
     if task_ids:
         tasks = [subagent_manager.get(task_id) for task_id in task_ids]
     else:
@@ -798,6 +834,7 @@ async def subagent_wait(
 @tool(name="subagent.cancel", context=True, renderer=_render_task_list)
 async def subagent_cancel(task_id: str, *, context: ToolContext) -> list[SubAgentResult]:
     """Stop a running subagent task."""
+    _reject_nested_subagent(context)
     task = await subagent_manager.cancel(task_id)
     task.delivered = True
     return [task.result()]
@@ -810,6 +847,7 @@ async def subagent_send(task_id: str, message: str, *, context: ToolContext) -> 
     A running task receives it before its next step. A finished task with a named session
     continues that conversation as a new background task.
     """
+    _reject_nested_subagent(context)
     task = subagent_manager.get(task_id)
     if not task.done:
         if not await subagent_manager.steer(task, message):
@@ -821,6 +859,12 @@ async def subagent_send(task_id: str, message: str, *, context: ToolContext) -> 
             "start a new subagent, and give it a named `session` to keep a conversation you can continue"
         )
     request = task._request
+    current_tools = _child_tool_names(request.agent, context.state, None)
+    continued_tools = (
+        current_tools
+        if request.allowed_tools is None or current_tools is None
+        else request.allowed_tools & current_tools
+    )
     # Continue the named session under the current turn: its tools and skills bound the child again.
     continued = _RunRequest(
         agent=request.agent,
@@ -828,7 +872,7 @@ async def subagent_send(task_id: str, message: str, *, context: ToolContext) -> 
         fork_from=None,
         model=request.model,
         reasoning_effort=request.reasoning_effort,
-        allowed_tools=request.allowed_tools & _child_tool_names(request.agent, context.state, None),
+        allowed_tools=continued_tools,
         allowed_skills=request.allowed_skills,
         instructions=request.instructions,
         timeout_seconds=request.timeout_seconds,
