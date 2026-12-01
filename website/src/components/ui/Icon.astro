@@ -1,29 +1,92 @@
 ---
-import { icons, Icon as LucideIcon, type IconProps, type IconNode } from '@lucide/astro';
+import type { IconProps } from '@lucide/astro';
+import Activity from '@lucide/astro/icons/activity';
+import Anchor from '@lucide/astro/icons/anchor';
+import ArrowLeft from '@lucide/astro/icons/arrow-left';
+import ArrowUpRight from '@lucide/astro/icons/arrow-up-right';
+import Book from '@lucide/astro/icons/book';
+import ChevronUp from '@lucide/astro/icons/chevron-up';
+import CircleUserRound from '@lucide/astro/icons/circle-user-round';
+import Cpu from '@lucide/astro/icons/cpu';
+import Ellipsis from '@lucide/astro/icons/ellipsis';
+import Languages from '@lucide/astro/icons/languages';
+import Layers from '@lucide/astro/icons/layers';
+import Menu from '@lucide/astro/icons/menu';
+import Moon from '@lucide/astro/icons/moon';
+import Newspaper from '@lucide/astro/icons/newspaper';
+import Package from '@lucide/astro/icons/package';
+import Puzzle from '@lucide/astro/icons/puzzle';
+import RadioTower from '@lucide/astro/icons/radio-tower';
+import Scale from '@lucide/astro/icons/scale';
+import Star from '@lucide/astro/icons/star';
+import Sun from '@lucide/astro/icons/sun';
+import Users from '@lucide/astro/icons/users';
+import Webhook from '@lucide/astro/icons/webhook';
+import Wrench from '@lucide/astro/icons/wrench';
+import X from '@lucide/astro/icons/x';
 
-interface Props extends IconProps {
-  name: string;
-}
-
-const { name, ...restProps } = Astro.props;
-
-// camelCase → PascalCase to match icons object keys (arrowUpRight → ArrowUpRight)
-const pascalName = name.charAt(0).toUpperCase() + name.slice(1) as keyof typeof icons;
-const Icon = icons[pascalName];
+const lucideIcons = {
+  activity: Activity,
+  anchor: Anchor,
+  arrowLeft: ArrowLeft,
+  arrowUpRight: ArrowUpRight,
+  book: Book,
+  chevronUp: ChevronUp,
+  circleUserRound: CircleUserRound,
+  cpu: Cpu,
+  ellipsis: Ellipsis,
+  languages: Languages,
+  layers: Layers,
+  menu: Menu,
+  moon: Moon,
+  newspaper: Newspaper,
+  package: Package,
+  puzzle: Puzzle,
+  radioTower: RadioTower,
+  scale: Scale,
+  star: Star,
+  sun: Sun,
+  users: Users,
+  webhook: Webhook,
+  wrench: Wrench,
+  x: X,
+} as const;
 
 // Brand icons (not in Lucide)
-const githubNode: IconNode = [
-  ['path', { d: 'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12' }],
-];
+const brandIconPaths = {
+  github:
+    'M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12',
+  'x-twitter':
+    'M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z',
+} as const;
 
-const xNode: IconNode = [
-  ['path', { d: 'M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z' }],
-];
+export type IconName = keyof typeof lucideIcons | keyof typeof brandIconPaths;
 
-const brandIcons: Record<string, IconNode> = { github: githubNode, 'x-twitter': xNode };
+interface Props extends IconProps {
+  name: IconName | (string & {});
+}
+
+const { name, size = 24, width, height, class: className, ...restProps } = Astro.props;
+
+const brandPath = brandIconPaths[name as keyof typeof brandIconPaths];
+const LucideComponent = lucideIcons[name as keyof typeof lucideIcons];
 ---
 
-{brandIcons[name]
-  ? <LucideIcon iconNode={brandIcons[name]} fill="currentColor" stroke="none" {...restProps} />
-  : Icon && <Icon {...restProps} />
+{brandPath
+  ? (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={width ?? size}
+      height={height ?? size}
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      stroke="none"
+      aria-hidden={restProps['aria-label'] || restProps['aria-labelledby'] || restProps.title ? undefined : 'true'}
+      class={className}
+      {...restProps}
+    >
+      <path d={brandPath} />
+    </svg>
+  )
+  : LucideComponent && <LucideComponent size={size} width={width} height={height} class={className} {...restProps} />
 }

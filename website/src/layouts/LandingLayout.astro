@@ -1,6 +1,5 @@
 ---
 import BaseLayout from '@/layouts/BaseLayout.astro';
-import { SITE_URL } from 'astro:env/client';
 
 interface Props {
   title: string;
@@ -15,7 +14,6 @@ const { title, description, ogImage } = Astro.props;
   title={title}
   description={description}
   ogImage={ogImage}
-  canonicalUrl={SITE_URL}
   bodyClass="ambient-page min-h-screen antialiased font-sans"
 >
   <main id="main-content" class="relative isolate">

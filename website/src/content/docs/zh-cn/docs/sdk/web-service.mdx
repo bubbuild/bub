@@ -6,7 +6,7 @@ sidebar:
 ---
 
 import { Code, FileTree, Steps } from '@astrojs/starlight/components';
-import fullMainPy from '../../../../../../public/examples/bub-todo-agent/main.py?raw';
+import fullMainPy from '@examples/bub-todo-agent/main.py?raw';
 
 前面几节我们已经了解了 Bub SDK 的核心组件。本节不再引入新概念，而是把 `Agent`、工具、事件拦截和 Tape 存储串起来，基于 FastAPI 亲手搭一个带 SSE 流式输出和删除二次确认的 Todo Agent 应用。
 
@@ -14,7 +14,7 @@ import fullMainPy from '../../../../../../public/examples/bub-todo-agent/main.py
 本节只聚焦后端逻辑，前端界面代码不在正文中展开。如果遇到不理解的概念、代码或报错，可以直接问 Bub，或者让你手头的 AI 编程工具结合本文和源码为你解答。
 :::
 
-完整源码位于 [bub-todo-agent](https://github.com/bubbuild/bub/blob/main/website/public/examples/bub-todo-agent/)，你可以直接下载试跑，或者跟着下面的步骤一步步搭起来：
+完整源码位于 [bub-todo-agent](https://github.com/bubbuild/bub/tree/main/website/examples/bub-todo-agent/)，你可以直接下载试跑，或者跟着下面的步骤一步步搭起来：
 
 <FileTree>
 
@@ -402,7 +402,7 @@ sequenceDiagram
 
 ## 运行示例 {#run}
 
-到这里，我们的完整 Demo 就算大功告成了！现在你可以直接下载 [bub-todo-agent](https://github.com/bubbuild/bub/blob/main/website/public/examples/bub-todo-agent/) 在本地启动，打开浏览器体验一下：
+到这里，我们的完整 Demo 就算大功告成了！现在你可以直接下载 [bub-todo-agent](https://github.com/bubbuild/bub/tree/main/website/examples/bub-todo-agent/) 在本地启动，打开浏览器体验一下：
 
 <Steps>
 

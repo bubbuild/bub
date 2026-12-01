@@ -12,6 +12,9 @@
     "paths": {
       "@/*": [
         "src/*"
+      ],
+      "@examples/*": [
+        "examples/*"
       ]
     }
   }

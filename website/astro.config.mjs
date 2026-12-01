@@ -53,6 +53,7 @@ export default defineConfig({
     resolve: {
       alias: {
         '@': fileURLToPath(new URL('./src', import.meta.url)),
+        '@examples': fileURLToPath(new URL('./examples', import.meta.url)),
       },
     },
   },
@@ -64,10 +65,6 @@ export default defineConfig({
     starlight({
       title: 'Bub',
       description: 'Build an agent in Python or customize the Bub application.',
-      expressiveCode: {
-        themes: ['night-owl', 'night-owl-light'],
-        useStarlightUiThemeColors: true,
-      },
       favicon: '/favicon.ico',
       head: [
         {
