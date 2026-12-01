@@ -287,7 +287,7 @@
 }
 
 /* Widen body past Starlight's 45rem default so wide screens don't look right-biased. */
-.sl-container:where(.astro-3u2j7pwv) {
+.content-panel > .sl-container {
     --sl-content-width: 52rem;
 }
 
