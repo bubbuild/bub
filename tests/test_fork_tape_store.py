@@ -216,3 +216,39 @@ async def test_fork_keeps_its_context_when_an_unflushed_fork_adds_an_anchor() ->
         await fork.append_event("inside", {})
 
         assert _names(await fork.search(fork.query().last_anchor())) == ["handoff", "before", "inside"]
+
+
+class _RecordingStore(AsyncTapeStoreAdapter):
+    """A parent store that records the queries it answers."""
+
+    def __init__(self, store: InMemoryTapeStore) -> None:
+        super().__init__(store)
+        self.queries: list[TapeQuery] = []
+
+    async def fetch_all(self, query: TapeQuery) -> list[TapeEntry]:
+        self.queries.append(query)
+        return list(await super().fetch_all(query))
+
+
+@pytest.mark.asyncio
+async def test_fork_reads_whole_parent_tape_only_when_an_unflushed_fork_added_an_anchor() -> None:
+    parent = _RecordingStore(InMemoryTapeStore())
+    root = Tape(parent, TapeContext()).scoped("test-tape")
+    await root.handoff(name="first")
+    await root.append_event("before", {})
+
+    def whole_tape_reads() -> int:
+        return sum(1 for query in parent.queries if not query._after_last and not query._kinds)
+
+    async with root.fork_tape() as other, root.fork_tape() as fork:
+        await other.append_event("hidden", {})
+        await fork.append_event("inside", {})
+        parent.queries.clear()
+
+        assert _names(await fork.search(fork.query().last_anchor())) == ["handoff", "before", "inside"]
+        assert whole_tape_reads() == 0
+
+        await other.handoff(name="second")
+
+        assert _names(await fork.search(fork.query().last_anchor())) == ["handoff", "before", "inside"]
+        assert whole_tape_reads() == 1

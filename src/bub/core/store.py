@@ -352,17 +352,27 @@ class ForkTapeStore:
         if query.tape not in self._managed_tapes:
             return await self._parent.fetch_all(query)
 
-        if (others := self._other_live_forks(query.tape)) and query.tape not in self._reset_tapes:
+        others = self._other_live_forks(query.tape)
+        parent_entries = await self._fetch_parent(query, others)
+        # Checked after the fetch, so an anchor added meanwhile is seen.
+        if others and await self._anchored_by(others, query):
             return await self._fetch_without(others, query)
+        this_entries, after_own_anchor = self._fetch_local(query, others)
+        entries = itertools.chain([] if after_own_anchor else parent_entries, this_entries)
+        return itertools.islice(entries, query._limit) if query._limit is not None else entries
 
+    def _fetch_local(self, query: TapeQuery[AsyncTapeStore], others: set[str]) -> tuple[list[TapeEntry], bool]:
+        """Return the fork's entries that ``query`` selects, and whether one of its anchors bounds them."""
         bounds = _parse_datetime_range(*query._between_dates) if query._between_dates is not None else None
-        parent_entries = await self._fetch_parent(query)
-        this_entries: list[TapeEntry] = []
+        entries: list[TapeEntry] = []
+        after_anchor = False
         for entry in self._store.read(query.tape) or []:
+            if entry.meta.get(FORK_META_KEY) in others:
+                continue
             if entry.kind == "anchor":  # noqa: SIM102
                 if query._after_last or (query._after_anchor and entry.payload.get("name") == query._after_anchor):
-                    this_entries.clear()
-                    parent_entries = []
+                    entries.clear()
+                    after_anchor = True
                     continue
             if bounds is not None and not _entry_in_datetime_range(entry, *bounds):
                 continue
@@ -370,26 +380,38 @@ class ForkTapeStore:
                 continue
             if query._query and not _entry_matches_query(entry, query._query):
                 continue
-            this_entries.append(entry)
-        entries = itertools.chain(parent_entries, this_entries)
-        return itertools.islice(entries, query._limit) if query._limit is not None else entries
+            entries.append(entry)
+        return entries, after_anchor
 
-    async def _fetch_parent(self, query: TapeQuery[AsyncTapeStore]) -> Iterable[TapeEntry]:
-        """Answer ``query`` from the parent, without this fork's copies."""
+    async def _fetch_parent(self, query: TapeQuery[AsyncTapeStore], others: set[str]) -> Iterable[TapeEntry]:
+        """Answer ``query`` from the parent, without the copies of this fork and the ``others`` forks."""
         if query.tape in self._reset_tapes:
             return []
-        # The parent counts this fork's copies toward a limit, so the caller applies the limit.
-        parent_query = replace(query, _limit=None) if self._flushed.get(query.tape) else query
+        # The parent counts the copies left out here toward a limit, so the caller applies the limit.
+        parent_query = replace(query, _limit=None) if others or self._flushed.get(query.tape) else query
         try:
             fetched = await self._parent.fetch_all(parent_query)
         except Exception:
             return []
-        return (entry for entry in fetched if entry.meta.get(FORK_META_KEY) != self._fork_id)
+        hidden = {*others, self._fork_id}
+        return (entry for entry in fetched if entry.meta.get(FORK_META_KEY) not in hidden)
+
+    async def _anchored_by(self, others: set[str], query: TapeQuery[AsyncTapeStore]) -> bool:
+        """Whether the parent may have applied ``query`` from an anchor of the ``others`` forks."""
+        if query.tape in self._reset_tapes:
+            return False
+        if not (query._after_last or query._after_anchor or query._between_anchors):
+            return False
+        try:
+            anchors = await self._parent.fetch_all(TapeQuery(tape=query.tape, store=query.store, _kinds=("anchor",)))
+        except Exception:
+            return False
+        return any(entry.meta.get(FORK_META_KEY) in others for entry in anchors)
 
     async def _fetch_without(self, others: set[str], query: TapeQuery[AsyncTapeStore]) -> Iterable[TapeEntry]:
-        """Answer ``query`` over the tape without the entries of the ``others`` forks.
+        """Answer ``query`` over the whole tape without the entries of the ``others`` forks.
 
-        The parent cannot apply the query: its anchors and limits would count those entries.
+        For when one of them added an anchor: the parent would apply the query from that anchor.
         """
         try:
             fetched = await self._parent.fetch_all(TapeQuery(tape=query.tape, store=query.store))
