@@ -19,6 +19,11 @@ const image_service =
 export default defineConfig({
   // Preserve HTML-aware spacing between inline elements after the Astro 7 upgrade.
   compressHTML: true,
+  // Prefetch internal pages on hover/touch for instant navigation across docs and site pages.
+  prefetch: {
+    prefetchAll: true,
+    defaultStrategy: 'hover',
+  },
   // The site has no per-user state; avoid provisioning an unused SESSION KV namespace.
   session: false,
   // The site is fully prerendered; Cloudflare Workers serves the generated static assets.
