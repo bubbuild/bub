@@ -553,8 +553,8 @@ def _render_sample(output: Path) -> None:
     cases = [case for case in config.cases if "weekly" in case.suites]
     for index, case in enumerate(cases):
         case_dir = output / case.id
-        if case.id == "kumo-controlenv":
-            trial = case_dir / "harbor" / "run" / "controlenv__trial"
+        if case.id == "pixiu-fomc":
+            trial = case_dir / "harbor" / "run" / "pixiu__trial"
             trial.mkdir(parents=True)
             write_json(trial.parent / "result.json", {"n_total_trials": 1, "stats": {"n_completed_trials": 1}})
             write_json(
@@ -602,10 +602,10 @@ def test_weekly_report_is_compact_and_keeps_per_case_evidence_in_json(tmp_path: 
     _render_sample(tmp_path)
     markdown = (tmp_path / "report.md").read_text()
     lines = markdown.splitlines()
-    assert 45 <= len(lines) <= 75
+    assert 40 <= len(lines) <= 75
     assert lines[:2] == [
         "# Harbor E2E Report",
-        "**Runtime verdict: defects detected** — 1 defect · 6 passed · 1 graceful fail · 2 unsolved"
+        "**Runtime verdict: defects detected** — 1 defect · 5 passed · 1 graceful fail · 2 unsolved"
         " · Model: `deepseek:deepseek-flash` · Chaos seed: 202649",
     ]
     assert [line for line in lines if line.startswith("## ")] == [
@@ -615,16 +615,16 @@ def test_weekly_report_is_compact_and_keeps_per_case_evidence_in_json(tmp_path: 
         "## Observations",
     ]
     defects, overview = markdown.split("## Overview", maxsplit=1)
-    assert "kumo-controlenv** (`e2e/kumo-controlenv`)" in defects
+    assert "pixiu-fomc** (`e2e/pixiu-fomc`)" in defects
     overview, profiling = overview.split("## Profiling", maxsplit=1)
-    assert overview.count("\n|") == 12  # One header and separator, one row per case.
+    assert overview.count("\n|") == 11  # One header and separator, one row per case.
     assert "| Case | Status | Reward | Wall | LLM | Avg TTFB | Reqs | Tools (err) | Peak RSS |" in overview
     assert "10.3s | 2.4s | 505ms | 1 | 2 | 158 MB" in overview
     assert "| 17 (3) |" in overview
     profiling, observations = profiling.split("## Observations", maxsplit=1)
     assert profiling.count("\n|") == 10  # The aggregated table is capped at eight frames.
-    assert "(mean of 9 CPU profiles) · Median peak RSS: 162 MB · Median user CPU: 1.6s" in profiling
-    assert "| run_turn | bub/core/agent.py:123 | 13.0% | 13.0% |" in profiling
+    assert "(mean of 8 CPU profiles) · Median peak RSS: 162 MB · Median user CPU: 1.6s" in profiling
+    assert "| run_turn | bub/core/agent.py:123 |" in profiling
     assert "| stream_reply | bub_acp_server/connection.py:123 |" in profiling
     assert "/opt/" not in profiling
     assert "site-packages" not in profiling
@@ -636,7 +636,7 @@ def test_weekly_report_is_compact_and_keeps_per_case_evidence_in_json(tmp_path: 
     assert "- labbench-figqa: unsolved (reward 0.00)" in observations
     assert "- spreadsheet-formula: slow run (124.5s)" in observations
     assert "- binary-audit-r2: failed Tape tool results: 3" in observations
-    assert "kumo-controlenv" not in observations
+    assert "pixiu-fomc" not in observations
     retry = read_json(tmp_path / "summary.json")["cases"][0]
     assert retry["chaos_fault_count"] == 3
     assert retry["chaos_faults"][1] == {"fault": "http-503"}

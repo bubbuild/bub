@@ -80,11 +80,3 @@ cases:
     override_cpus: 2
     override_memory_mb: 4096
     notes: Exercises using a local analysis tool and saving the decompiled main function as an artifact.
-  - id: kumo-controlenv
-    dataset: kumo@parity
-    task: controlenv-t4-a6-v1-s0
-    category: interactive-sim
-    suites: [weekly, sim]
-    policy: explore
-    agent_timeout_sec: 420
-    notes: Exercises a multi-step observe-and-act loop against an interactive simulator.

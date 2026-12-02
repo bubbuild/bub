@@ -8,7 +8,7 @@ on:
       suite:
         description: Harbor suite to run
         type: choice
-        options: [weekly, smoke, multimodal, docs, domain, security, sim, chaos]
+        options: [weekly, smoke, multimodal, docs, domain, security, chaos]
         default: weekly
       case:
         description: Optional case IDs to run instead (comma- or space-separated)
