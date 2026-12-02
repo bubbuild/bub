@@ -51,7 +51,8 @@ def test_case_timeout_default_and_validation() -> None:
                 replace(_CASE, **{field: bad})
 
 
-def test_harbor_027_print_config_preserves_time_caps_and_template(tmp_path: Path) -> None:
+@pytest.mark.parametrize("runtime", ["docker", "podman"])
+def test_harbor_027_print_config_preserves_mount_options_time_caps_and_template(tmp_path: Path, runtime: str) -> None:
     case = replace(
         _CASE,
         agent_timeout_sec=420,
@@ -62,8 +63,14 @@ def test_harbor_027_print_config_preserves_time_caps_and_template(tmp_path: Path
     )
     env = os.environ | {cli.PROXY_TOKEN_ENV: "sensitive-test-token"}
     template = "${BUB_E2E_PROXY_TOKEN}"
-    job_file = cli._write_harbor_config(tmp_path, case, "podman", cli.REGISTRY_PATH, {"BUB_DEEPSEEK_API_KEY": template})
+    job_file = cli._write_harbor_config(tmp_path, case, runtime, cli.REGISTRY_PATH, {"BUB_DEEPSEEK_API_KEY": template})
     assert "sensitive-test-token" not in job_file.read_text()
+    expected_kwargs = {"auto_mounting": True} if runtime == "docker" else {}
+    environment = read_json(job_file)["environment"]
+    if runtime == "docker":
+        assert environment["kwargs"] == expected_kwargs
+    else:
+        assert "kwargs" not in environment
     args = [cli._harbor_executable(), "run", "--config", str(job_file)]
     result = subprocess.run([*args, "--print-config"], env=env, check=True, capture_output=True, text=True)
     assert "sensitive-test-token" not in result.stdout
@@ -71,7 +78,8 @@ def test_harbor_027_print_config_preserves_time_caps_and_template(tmp_path: Path
     assert config.job_name == "run"
     assert config.quiet
     assert config.retry.max_retries == 0
-    assert config.environment.type == "podman"
+    assert config.environment.type == runtime
+    assert config.environment.kwargs == expected_kwargs
     assert config.environment.override_cpus == 2.5
     assert config.environment.override_memory_mb == 4096
     assert config.environment.extra_docker_compose == [cli.COMPOSE_PATH]

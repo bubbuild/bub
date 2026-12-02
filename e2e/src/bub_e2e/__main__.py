@@ -154,6 +154,10 @@ def _write_harbor_config(
         "override_setup_timeout_sec": case.setup_timeout_sec,
     }
     environment: dict[str, Any] = {"type": runtime}
+    if runtime == "docker":
+        # Harbor 0.27 only exports legacy log mount variables with automounts.
+        # Leave Podman Compose alone: it rejects duplicate log mount targets.
+        environment["kwargs"] = {"auto_mounting": True}
     for name in ("override_cpus", "override_memory_mb"):
         if (value := getattr(case, name)) is not None:
             environment[name] = value

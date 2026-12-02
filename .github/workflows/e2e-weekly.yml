@@ -217,7 +217,12 @@ jobs:
             oracle and any rerun attempts; check existing issues for this run URL before filing.
             If the cap is reached, do not open more issues. Label new issues ci/e2e-weekly (create the
             label if missing) and include an exact marker for every affected target, for example
-            <!-- e2e-weekly-target: TARGET_KEY -->. Include the run URL, runtime failure evidence,
-            affected targets, relevant CPU hotspots or proxy timings, chaos seed if applicable, and
-            the reproduction command from summary.json. State what evidence is unavailable; do not
-            guess. Do not modify code or open pull requests.
+            <!-- e2e-weekly-target: TARGET_KEY -->. File or update issues with no more than 25 lines
+            and 250 words. Use exactly four sections, with the hidden markers at the end:
+            `### Failure` — run URL, target key(s), and a 1–4 line key error excerpt (prefer
+            `error_summary` from summary.json).
+            `### Root cause` — 2–3 direct sentences grounded in available evidence; do not guess.
+            `### Reproduce` — one command from summary.json; say `Unavailable` if there is none.
+            `### Next step` — 1–2 actionable sentences.
+            No extra sections (including Unavailable evidence or Acceptance criteria), shell probe
+            scripts, or lists of passing cases. Do not modify code or open pull requests.
