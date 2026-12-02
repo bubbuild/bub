@@ -560,5 +560,4 @@ class Tape:
         try:
             yield forked
         finally:
-            if merge_back:
-                await fork_store.merge_back()
+            await fork_store.flush()

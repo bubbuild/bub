@@ -24,71 +24,29 @@ async def test_fork_tape_text_search_filters_both_parent_and_fork_entries() -> N
 
 
 @pytest.mark.asyncio
-async def test_fork_merge_back_true_merges_entries() -> None:
-    """With merge_back=True (default), forked entries are merged into the parent."""
+async def test_fork_without_write_through_never_writes_to_parent() -> None:
     parent = InMemoryTapeStore()
     store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape")
 
     await store.append("test-tape", TapeEntry.event(name="step", data={"x": 1}))
-    await store.append("test-tape", TapeEntry.event(name="step", data={"x": 2}))
-    await store.merge_back()
+    await store.flush()
 
-    entries = parent.read("test-tape")
-    assert entries is not None
-    assert len(entries) == 2
+    assert not parent.read("test-tape")
 
 
 @pytest.mark.asyncio
-async def test_fork_merge_back_false_discards_entries() -> None:
-    """With merge_back=False, forked entries are NOT merged into the parent."""
-    parent = InMemoryTapeStore()
-    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape")
-
-    await store.append("test-tape", TapeEntry.event(name="step", data={"x": 1}))
-
-    entries = parent.read("test-tape")
-    # No entries should have been merged
-    assert entries is None or len(entries) == 0
-
-
-@pytest.mark.asyncio
-async def test_merge_back_can_be_called_without_entries() -> None:
-    parent = InMemoryTapeStore()
-    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape")
-
-    await store.merge_back()
-
-    entries = parent.read("test-tape")
-    assert entries is None or len(entries) == 0
-
-
-@pytest.mark.asyncio
-async def test_fork_reset_with_merge_back_false_preserves_parent_entries() -> None:
+async def test_fork_reset_without_write_through_preserves_parent_entries() -> None:
     parent = InMemoryTapeStore()
     store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape")
     parent.append("test-tape", TapeEntry.event(name="before", data={"x": 1}))
 
     await store.reset("test-tape")
     await store.append("test-tape", TapeEntry.event(name="inside", data={"x": 2}))
+    await store.flush()
 
     entries = parent.read("test-tape")
     assert entries is not None
     assert [entry.payload["name"] for entry in entries] == ["before"]
-
-
-@pytest.mark.asyncio
-async def test_fork_reset_with_merge_back_true_replaces_parent_entries() -> None:
-    parent = InMemoryTapeStore()
-    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape")
-    parent.append("test-tape", TapeEntry.event(name="before", data={"x": 1}))
-
-    await store.reset("test-tape")
-    await store.append("test-tape", TapeEntry.event(name="inside", data={"x": 2}))
-    await store.merge_back()
-
-    entries = parent.read("test-tape")
-    assert entries is not None
-    assert [entry.payload["name"] for entry in entries] == ["inside"]
 
 
 @pytest.mark.asyncio
@@ -116,28 +74,6 @@ async def test_reset_for_unbound_tape_resets_parent_immediately() -> None:
 
     entries = parent.read("test-tape")
     assert entries is None
-
-
-@pytest.mark.asyncio
-async def test_fork_store_preserves_multimodal_content_during_run_and_redacts_on_merge_back() -> None:
-    parent = InMemoryTapeStore()
-    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape")
-    media_content = [
-        {"type": "text", "text": "describe this"},
-        {"type": "image", "media_type": "image/png", "url": "data:image/png;base64,AAAA"},
-    ]
-
-    await store.append("test-tape", TapeEntry.message({"role": "user", "content": media_content}))
-
-    in_run = list(await store.fetch_all(TapeQuery(tape="test-tape", store=store)))
-    assert len(in_run) == 1
-    assert in_run[0].payload["content"] == media_content
-
-    await store.merge_back()
-
-    persisted = parent.read("test-tape")
-    assert persisted is not None
-    assert persisted[0].payload["content"] == [{"type": "text", "text": "describe this"}]
 
 
 @pytest.mark.asyncio
@@ -182,7 +118,7 @@ async def test_write_through_fork_persists_text_only_copy_while_reads_keep_media
     in_run = list(await store.fetch_all(TapeQuery(tape="test-tape", store=store)))
     assert [entry.payload["content"] for entry in in_run] == [media_content]
 
-    await store.merge_back()
+    await store.flush()
 
     assert len(parent.read("test-tape") or []) == 1
 
@@ -243,11 +179,11 @@ async def test_write_through_fork_retries_failed_writes_in_order() -> None:
 
 
 @pytest.mark.asyncio
-async def test_write_through_fork_merge_back_raises_when_main_tape_still_fails() -> None:
+async def test_write_through_fork_flush_raises_when_main_tape_still_fails() -> None:
     flaky = _FlakyStore(InMemoryTapeStore())
     store = ForkTapeStore(flaky, "test-tape", write_through=True)
     flaky.failing = True
     await store.append("test-tape", TapeEntry.event(name="first"))
 
     with pytest.raises(OSError, match="disk full"):
-        await store.merge_back()
+        await store.flush()

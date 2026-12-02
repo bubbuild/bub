@@ -294,8 +294,7 @@ class ForkTapeStore:
 
     With ``write_through``, each entry is copied to the parent as it is appended, so a
     run's records survive the process. A copy that fails to write is retried, in order,
-    by the next append and by :meth:`merge_back`. Without it, nothing reaches the parent
-    until :meth:`merge_back`.
+    by the next append and by :meth:`flush`. Without it, nothing reaches the parent.
 
     Copies in the parent carry the fork's ID in ``meta["fork_id"]``; the fork skips them
     when it reads the parent, and returns its own entries instead.
@@ -390,7 +389,7 @@ class ForkTapeStore:
         if self._write_through:
             await self._write_through_flush(tape)
 
-    async def _flush(self, tape: str) -> int:
+    async def _flush_tape(self, tape: str) -> int:
         """Copy the tape's entries that the parent does not hold yet, and return how many."""
         async with self._flush_lock:
             if tape in self._pending_resets:
@@ -412,7 +411,7 @@ class ForkTapeStore:
 
     async def _write_through_flush(self, tape: str) -> None:
         try:
-            await self._flush(tape)
+            await self._flush_tape(tape)
         except Exception as exc:
             if tape not in self._flush_failed:
                 self._flush_failed.add(tape)
@@ -420,12 +419,17 @@ class ForkTapeStore:
         else:
             self._flush_failed.discard(tape)
 
-    async def merge_back(self) -> None:
-        """Copy every entry the parent does not hold yet. A main tape failure is raised."""
+    async def flush(self) -> None:
+        """Retry the copies that failed to write. A main tape failure is raised.
+
+        Does nothing without ``write_through``.
+        """
+        if not self._write_through:
+            return
         total = 0
         for sidecar in self._sidecars:
             try:
-                total += await self._flush(sidecar)
+                total += await self._flush_tape(sidecar)
             except Exception as exc:
                 logger.warning('Failed to merge sidecar "{}" into tape "{}": {}', sidecar, self._tape, exc)
                 self._store.append(
@@ -437,9 +441,9 @@ class ForkTapeStore:
                     ),
                 )
 
-        total += await self._flush(self._tape)
+        total += await self._flush_tape(self._tape)
         if total:
-            logger.info('Merged {} entries into tape fork "{}"', total, self._tape)
+            logger.info('Flushed {} pending entries of tape fork "{}"', total, self._tape)
 
 
 class FileTapeStore(InMemoryQueryMixin):
