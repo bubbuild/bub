@@ -100,53 +100,6 @@ export default defineConfig({
       title: 'Bub',
       description: 'Build an agent in Python or customize the Bub application.',
       favicon: '/favicon.ico',
-      head: [
-        {
-          tag: 'meta',
-          attrs: {
-            name: 'theme-color',
-            content: '#ffffff',
-            media: '(prefers-color-scheme: light)',
-          },
-        },
-        {
-          tag: 'meta',
-          attrs: {
-            name: 'theme-color',
-            content: '#0a0a0a',
-            media: '(prefers-color-scheme: dark)',
-          },
-        },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'icon',
-            type: 'image/png',
-            href: '/favicon-light.png',
-            sizes: '64x64',
-            media: '(prefers-color-scheme: light)',
-            'data-favicon-theme': 'light',
-          },
-        },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'icon',
-            type: 'image/png',
-            href: '/favicon-dark.png',
-            sizes: '64x64',
-            media: '(prefers-color-scheme: dark)',
-            'data-favicon-theme': 'dark',
-          },
-        },
-        {
-          tag: 'script',
-          attrs: {
-            src: '/favicon-theme.js',
-            defer: true,
-          },
-        },
-      ],
       logo: {
         light: './src/assets/bub-logo.png',
         dark: './src/assets/bub-logo-dark.png',

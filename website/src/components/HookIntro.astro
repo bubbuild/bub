@@ -225,12 +225,7 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 </style>
 
 <script>
-  import { inView } from 'motion';
-
-  type HookFlowWindow = Window & {
-    __bubHookFlowCleanup?: () => void;
-    __bubHookFlowPageLoadBound?: boolean;
-  };
+  import { mountViewportLoop } from '@/lib/viewport-loop';
 
   /* Must mirror the frontmatter layout constants */
   const RX = 296;
@@ -359,193 +354,143 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
     return samples;
   }
 
-  function initHookFlow() {
-    const hookFlowWindow = window as HookFlowWindow;
-    hookFlowWindow.__bubHookFlowCleanup?.();
-    hookFlowWindow.__bubHookFlowCleanup = undefined;
+  mountViewportLoop('[data-hook-flow]', {
+    margin: '-8% 0px',
+    setup: (root) => {
+      let stopAnim: (() => void) | null = null;
+      let activeIdx = -1;
+      let currentMobile: boolean | null = null;
 
-    const root = document.querySelector('[data-hook-flow]') as HTMLElement | null;
-    if (!root) return;
+      const nodeEls = Array.from(root.querySelectorAll('[data-hook-node]')) as HTMLElement[];
+      const dot = root.querySelector('[data-hook-dot]') as SVGCircleElement | null;
+      const dotTrail = root.querySelector('[data-hook-dot-trail]') as SVGCircleElement | null;
+      if (!dot || !nodeEls.length) return;
 
-    let stopAnim: (() => void) | null = null;
-    let rootInView = false;
-    let activeIdx = -1;
-    let currentMobile: boolean | null = null;
+      const mql = window.matchMedia('(max-width: 639px)');
 
-    const nodeEls = Array.from(root.querySelectorAll('[data-hook-node]')) as HTMLElement[];
-    const dot = root.querySelector('[data-hook-dot]') as SVGCircleElement | null;
-    const dotTrail = root.querySelector('[data-hook-dot-trail]') as SVGCircleElement | null;
-    if (!dot || !nodeEls.length) return;
-
-    const mql = window.matchMedia('(max-width: 639px)');
-    const reduceMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-    function stopAnimation() {
-      stopAnim?.();
-      stopAnim = null;
-      currentMobile = null;
-    }
-
-    function maybeStartAnimation() {
-      if (!rootInView || document.visibilityState === 'hidden' || reduceMotionMql.matches) return;
-      setupAnimation(mql.matches);
-    }
-
-    function setupAnimation(isMobile: boolean) {
-      if (isMobile === currentMobile) return;
-      currentMobile = isMobile;
-
-      stopAnim?.();
-      stopAnim = null;
-      activeIdx = -1;
-
-      const group = isMobile ? '.hook-paths-mobile' : '.hook-paths-desktop';
-      const svgPath = root!.querySelector(`${group} path:first-child`) as SVGPathElement | null;
-      const trail = root!.querySelector(
-        isMobile ? '[data-hook-trail-mobile]' : '[data-hook-trail]',
-      ) as SVGPathElement | null;
-
-      if (!svgPath || !trail) return;
-
-      const nodeCoords = nodeEls.map((el) => {
-        const idx = Number(el.dataset.hookNode);
-        return {
-          x: isMobile ? CX_MOBILE : idx % 2 === 0 ? RX : LX,
-          y: FIRST_Y + idx * SPACING,
-        };
-      });
-
-      const samples = getSamples(svgPath.getAttribute('d') ?? '', nodeCoords);
-
-      const cycleMs = CYCLE_DUR * 1000;
-      const loopMs = cycleMs + REPEAT_DELAY_MS;
-      const startedAt = performance.now();
-      let rafId = 0;
-
-      function setDotVisible(visible: boolean) {
-        const value = visible ? 'visible' : 'hidden';
-        dot!.style.visibility = value;
-        if (dotTrail) dotTrail.style.visibility = value;
+      function stopAnimation() {
+        stopAnim?.();
+        stopAnim = null;
+        currentMobile = null;
       }
 
-      function hideDot() {
-        dot!.style.opacity = '0';
-        if (dotTrail) dotTrail.style.opacity = '0';
-      }
+      function setupAnimation(isMobile: boolean) {
+        if (isMobile === currentMobile) return;
+        currentMobile = isMobile;
 
-      function highlightNode(idx: number) {
-        if (idx === activeIdx) return;
-        activeIdx = idx;
-        nodeEls.forEach((el, i) => el.classList.toggle('active', i === idx));
-      }
-
-      function paint(now: number) {
-        const elapsed = (now - startedAt) % loopMs;
-
-        if (elapsed > cycleMs) {
-          hideDot();
-          highlightNode(-1);
-          return;
-        }
-
-        const v = elapsed / cycleMs;
-        const sampleIndex = Math.min(
-          PATH_SAMPLE_COUNT,
-          Math.max(0, Math.round(v * PATH_SAMPLE_COUNT)),
-        );
-        const sample = samples[sampleIndex];
-
-        dot!.style.transform = `translate(${sample.x}px, ${sample.y}px)`;
-        dot!.style.opacity = String(sample.opacity);
-
-        if (dotTrail) {
-          const trailIndex = Math.max(0, sampleIndex - Math.round(TRAIL_LEAD * PATH_SAMPLE_COUNT));
-          const trailSample = samples[trailIndex];
-          dotTrail.style.transform = `translate(${trailSample.x}px, ${trailSample.y}px)`;
-          dotTrail.style.opacity = String(sample.opacity * 0.35);
-        }
-
-        trail!.style.strokeDashoffset = String(TRAIL_DASH - v);
-        trail!.style.opacity = String(sample.opacity * 0.35);
-        highlightNode(sample.nearest);
-      }
-
-      // rAF, not setInterval: vsync-aligned, and paused while the tab is hidden
-      function frame(now: number) {
-        rafId = requestAnimationFrame(frame);
-        paint(now);
-      }
-
-      setDotVisible(true);
-      trail.style.strokeDashoffset = String(TRAIL_DASH);
-      rafId = requestAnimationFrame(frame);
-
-      stopAnim = () => {
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = 0;
-        hideDot();
-        setDotVisible(false);
-        trail!.style.opacity = '0';
-        trail!.style.strokeDashoffset = String(TRAIL_DASH);
+        stopAnim?.();
+        stopAnim = null;
         activeIdx = -1;
-        nodeEls.forEach((el) => el.classList.remove('active'));
-      };
-    }
 
-    const handleMediaChange = () => {
-      const wasRunning = stopAnim !== null;
-      stopAnimation();
-      if (wasRunning) maybeStartAnimation();
-    };
+        const group = isMobile ? '.hook-paths-mobile' : '.hook-paths-desktop';
+        const svgPath = root.querySelector(`${group} path:first-child`) as SVGPathElement | null;
+        const trail = root.querySelector(
+          isMobile ? '[data-hook-trail-mobile]' : '[data-hook-trail]',
+        ) as SVGPathElement | null;
 
-    const handleMotionPreferenceChange = () => {
-      if (reduceMotionMql.matches) {
-        stopAnimation();
-      } else {
-        maybeStartAnimation();
-      }
-    };
+        if (!svgPath || !trail) return;
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        stopAnimation();
-      } else {
-        maybeStartAnimation();
-      }
-    };
+        const nodeCoords = nodeEls.map((el) => {
+          const idx = Number(el.dataset.hookNode);
+          return {
+            x: isMobile ? CX_MOBILE : idx % 2 === 0 ? RX : LX,
+            y: FIRST_Y + idx * SPACING,
+          };
+        });
 
-    mql.addEventListener('change', handleMediaChange);
-    reduceMotionMql.addEventListener('change', handleMotionPreferenceChange);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+        const samples = getSamples(svgPath.getAttribute('d') ?? '', nodeCoords);
 
-    const stopInView = inView(
-      root,
-      () => {
-        rootInView = true;
-        maybeStartAnimation();
-        return () => {
-          rootInView = false;
-          stopAnimation();
+        const cycleMs = CYCLE_DUR * 1000;
+        const loopMs = cycleMs + REPEAT_DELAY_MS;
+        const startedAt = performance.now();
+        let rafId = 0;
+
+        function setDotVisible(visible: boolean) {
+          const value = visible ? 'visible' : 'hidden';
+          dot!.style.visibility = value;
+          if (dotTrail) dotTrail.style.visibility = value;
+        }
+
+        function hideDot() {
+          dot!.style.opacity = '0';
+          if (dotTrail) dotTrail.style.opacity = '0';
+        }
+
+        function highlightNode(idx: number) {
+          if (idx === activeIdx) return;
+          activeIdx = idx;
+          nodeEls.forEach((el, i) => el.classList.toggle('active', i === idx));
+        }
+
+        function paint(now: number) {
+          const elapsed = (now - startedAt) % loopMs;
+
+          if (elapsed > cycleMs) {
+            hideDot();
+            highlightNode(-1);
+            return;
+          }
+
+          const v = elapsed / cycleMs;
+          const sampleIndex = Math.min(
+            PATH_SAMPLE_COUNT,
+            Math.max(0, Math.round(v * PATH_SAMPLE_COUNT)),
+          );
+          const sample = samples[sampleIndex];
+
+          dot!.style.transform = `translate(${sample.x}px, ${sample.y}px)`;
+          dot!.style.opacity = String(sample.opacity);
+
+          if (dotTrail) {
+            const trailIndex = Math.max(
+              0,
+              sampleIndex - Math.round(TRAIL_LEAD * PATH_SAMPLE_COUNT),
+            );
+            const trailSample = samples[trailIndex];
+            dotTrail.style.transform = `translate(${trailSample.x}px, ${trailSample.y}px)`;
+            dotTrail.style.opacity = String(sample.opacity * 0.35);
+          }
+
+          trail!.style.strokeDashoffset = String(TRAIL_DASH - v);
+          trail!.style.opacity = String(sample.opacity * 0.35);
+          highlightNode(sample.nearest);
+        }
+
+        // rAF, not setInterval: vsync-aligned, and paused while the tab is hidden
+        function frame(now: number) {
+          rafId = requestAnimationFrame(frame);
+          paint(now);
+        }
+
+        setDotVisible(true);
+        trail.style.strokeDashoffset = String(TRAIL_DASH);
+        rafId = requestAnimationFrame(frame);
+
+        stopAnim = () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = 0;
+          hideDot();
+          setDotVisible(false);
+          trail.style.opacity = '0';
+          trail.style.strokeDashoffset = String(TRAIL_DASH);
+          activeIdx = -1;
+          nodeEls.forEach((el) => el.classList.remove('active'));
         };
-      },
-      { margin: '-8% 0px' },
-    );
+      }
 
-    hookFlowWindow.__bubHookFlowCleanup = () => {
-      stopInView();
-      mql.removeEventListener('change', handleMediaChange);
-      reduceMotionMql.removeEventListener('change', handleMotionPreferenceChange);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      rootInView = false;
-      stopAnimation();
-    };
-  }
+      const handleMediaChange = () => {
+        const wasRunning = stopAnim !== null;
+        stopAnimation();
+        if (wasRunning) setupAnimation(mql.matches);
+      };
 
-  const hookFlowWindow = window as HookFlowWindow;
+      mql.addEventListener('change', handleMediaChange);
 
-  initHookFlow();
-  if (!hookFlowWindow.__bubHookFlowPageLoadBound) {
-    document.addEventListener('astro:page-load', initHookFlow);
-    hookFlowWindow.__bubHookFlowPageLoadBound = true;
-  }
+      return {
+        start: () => setupAnimation(mql.matches),
+        stop: stopAnimation,
+        destroy: () => mql.removeEventListener('change', handleMediaChange),
+      };
+    },
+  });
 </script>

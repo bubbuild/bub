@@ -120,72 +120,13 @@ const columns = columnConfigs.map((config, columnIndex) => ({
 </style>
 
 <script>
-  import { inView } from 'motion';
+  import { mountViewportLoop } from '@/lib/viewport-loop';
 
-  type TestimonialsWindow = Window & {
-    __bubTestimonialsCleanup?: () => void;
-    __bubTestimonialsPageLoadBound?: boolean;
-  };
-
-  function initTestimonialsViewport() {
-    const testimonialsWindow = window as TestimonialsWindow;
-    testimonialsWindow.__bubTestimonialsCleanup?.();
-    testimonialsWindow.__bubTestimonialsCleanup = undefined;
-
-    const wrapper = document.querySelector('[data-testimonials]') as HTMLElement | null;
-    if (!wrapper) return;
-
-    let wrapperInView = false;
-    const reduceMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-    function setPlaying(playing: boolean) {
-      wrapper!.toggleAttribute('data-testimonials-playing', playing);
-    }
-
-    function maybePlay() {
-      setPlaying(
-        wrapperInView && document.visibilityState !== 'hidden' && !reduceMotionMql.matches,
-      );
-    }
-
-    const handleMotionPreferenceChange = () => {
-      maybePlay();
-    };
-
-    const handleVisibilityChange = () => {
-      maybePlay();
-    };
-
-    reduceMotionMql.addEventListener('change', handleMotionPreferenceChange);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const stopInView = inView(
-      wrapper,
-      () => {
-        wrapperInView = true;
-        maybePlay();
-        return () => {
-          wrapperInView = false;
-          setPlaying(false);
-        };
-      },
-      { margin: '-5% 0px' },
-    );
-
-    testimonialsWindow.__bubTestimonialsCleanup = () => {
-      stopInView();
-      reduceMotionMql.removeEventListener('change', handleMotionPreferenceChange);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      wrapperInView = false;
-      setPlaying(false);
-    };
-  }
-
-  const testimonialsWindow = window as TestimonialsWindow;
-
-  initTestimonialsViewport();
-  if (!testimonialsWindow.__bubTestimonialsPageLoadBound) {
-    document.addEventListener('astro:page-load', initTestimonialsViewport);
-    testimonialsWindow.__bubTestimonialsPageLoadBound = true;
-  }
+  mountViewportLoop('[data-testimonials]', {
+    margin: '-5% 0px',
+    setup: (wrapper) => ({
+      start: () => wrapper.toggleAttribute('data-testimonials-playing', true),
+      stop: () => wrapper.toggleAttribute('data-testimonials-playing', false),
+    }),
+  });
 </script>

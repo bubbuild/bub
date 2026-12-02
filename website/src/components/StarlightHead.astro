@@ -1,20 +1,7 @@
 ---
 import DefaultHead from '@astrojs/starlight/components/Head.astro';
-import { Font } from 'astro:assets';
+import SiteHeadAssets from '@/components/SiteHeadAssets.astro';
 ---
 
 <DefaultHead><slot /></DefaultHead>
-<Font cssVariable="--font-outfit" preload />
-<Font cssVariable="--font-jetbrains-mono" preload />
-<script is:inline>
-  (() => {
-    let stored = null;
-    try {
-      stored = localStorage.getItem('starlight-theme');
-    } catch {
-      // Storage can be unavailable in privacy-restricted browser contexts.
-    }
-    document.documentElement.dataset.themePref =
-      stored === 'light' || stored === 'dark' ? stored : 'auto';
-  })();
-</script>
+<SiteHeadAssets />
