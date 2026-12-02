@@ -1,0 +1,90 @@
+default_model: "deepseek:deepseek-flash"
+bub_acp_server_repo: "https://github.com/bubbuild/bub-contrib.git"
+bub_acp_server_rev: "1094f32b9f0bc05d10b8f43e0e58cdbc08175fc4"
+bub_acp_server_subdir: "packages/bub-acp-server"
+cases:
+  # Default caps (seconds): agent 300, verifier 180, agent setup 240.
+  # The host deadline defaults to their sum + 180; override with case_timeout_sec.
+  - id: hello-world-chaos-retry
+    dataset: hello-world@1.0
+    task: hello-world
+    category: chaos-recoverable
+    suites: [weekly, smoke, chaos]
+    policy: runtime-check
+    agent_timeout_sec: 120
+    verifier_timeout_sec: 180
+    chaos: retry-seeded
+    notes: Exercises recovery from a seeded transient model request failure and verifies the workspace write.
+  - id: hello-world-chaos-sse-drop
+    dataset: hello-world@1.0
+    task: hello-world
+    category: chaos-stream-drop
+    suites: [weekly, chaos]
+    policy: expect-graceful-fail
+    agent_timeout_sec: 120
+    verifier_timeout_sec: 180
+    chaos: sse-drop-seeded
+    notes: Exercises graceful termination when a seeded model event stream drops mid-response.
+  - id: labbench-figqa
+    dataset: labbench@1.0
+    task: figqa-0001
+    category: multimodal-vision
+    suites: [weekly, multimodal]
+    policy: explore
+    notes: Exercises reading and interpreting a scientific figure in a visual question-answering task.
+  - id: gaia-pdf
+    dataset: gaia@1.0
+    task: 366e2f2b-8632-4ef2-81eb-bc3877489217
+    category: document-pdf
+    suites: [weekly, docs, multimodal]
+    policy: explore
+    notes: Exercises using a PDF attachment to answer a document-grounded question.
+  - id: spreadsheet-formula
+    dataset: spreadsheetbench-verified@1.0
+    task: "46240"
+    category: office-spreadsheet
+    suites: [weekly, docs]
+    policy: explore
+    agent_timeout_sec: 420
+    verifier_timeout_sec: 600
+    serial: true
+    notes: Exercises formula reasoning and saving the edited spreadsheet for verification.
+  - id: mmmlu-ja
+    dataset: mmmlu@parity
+    task: mmmlu-ja-jp-00091
+    category: multilingual-utf8
+    suites: [weekly, domain]
+    policy: explore
+    notes: Exercises Japanese input and UTF-8 final-answer export from the ACP session tape.
+  - id: pixiu-fomc
+    dataset: pixiu@parity
+    task: pixiu-fomc-fomc0
+    category: finance
+    suites: [weekly, domain]
+    policy: explore
+    notes: Exercises financial reasoning and classification of central bank commentary.
+  - id: satbench-0
+    dataset: satbench@1.0
+    task: "0"
+    category: logic-reasoning
+    suites: [weekly, domain]
+    policy: explore
+    notes: Exercises symbolic reasoning over a satisfiability problem.
+  - id: binary-audit-r2
+    dataset: binary-audit@1.0
+    task: radare2-decompile
+    category: security-forensics
+    suites: [weekly, security]
+    policy: explore
+    serial: true
+    override_cpus: 2
+    override_memory_mb: 4096
+    notes: Exercises using a local analysis tool and saving the decompiled main function as an artifact.
+  - id: kumo-controlenv
+    dataset: kumo@parity
+    task: controlenv-t4-a6-v1-s0
+    category: interactive-sim
+    suites: [weekly, sim]
+    policy: explore
+    agent_timeout_sec: 420
+    notes: Exercises a multi-step observe-and-act loop against an interactive simulator.

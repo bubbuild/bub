@@ -1,0 +1,119 @@
+[
+  {
+    "name": "binary-audit",
+    "version": "1.0",
+    "description": "An open-source benchmark for evaluating AI agents' ability to find backdoors hidden in compiled binaries.",
+    "tasks": [
+      {
+        "name": "radare2-decompile",
+        "git_url": "https://github.com/QuesmaOrg/BinaryAudit.git",
+        "git_commit_id": "75f3e6e331776b80f77faa3d2ff80627b8b5d069",
+        "path": "tasks/radare2-decompile"
+      }
+    ]
+  },
+  {
+    "name": "gaia",
+    "version": "1.0",
+    "description": "GAIA (General AI Assistants): 165 validation tasks for multi-step reasoning, tool use, and multimodal question answering.",
+    "tasks": [
+      {
+        "name": "366e2f2b-8632-4ef2-81eb-bc3877489217",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "004eaeda9ac5017a1d51e09bc19914d994f878b6",
+        "path": "datasets/gaia/366e2f2b-8632-4ef2-81eb-bc3877489217"
+      }
+    ]
+  },
+  {
+    "name": "hello-world",
+    "version": "1.0",
+    "description": "A simple example task to create a hello.txt file with 'Hello, world!' as content.",
+    "tasks": [
+      {
+        "name": "hello-world",
+        "git_url": "https://github.com/laude-institute/harbor.git",
+        "git_commit_id": "96c86af3bc6d7e92f21fc771d21273be4714c8e9",
+        "path": "examples/tasks/hello-world"
+      }
+    ]
+  },
+  {
+    "name": "mmmlu",
+    "version": "parity",
+    "description": "MMMLU (Multilingual MMLU) parity validation subset with 10 tasks per language across 15 languages (150 tasks total). Evaluates language models' subject knowledge and reasoning across multiple languages using multiple-choice questions covering 57 academic subjects.",
+    "tasks": [
+      {
+        "name": "mmmlu-ja-jp-00091",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "13975a9209c485f1e8fd4d90c783c8f90b0d2521",
+        "path": "datasets/mmmlu/mmmlu-ja-jp-00091"
+      }
+    ]
+  },
+  {
+    "name": "kumo",
+    "version": "parity",
+    "description": "KUMO parity subset (seeds 0/1; 212 tasks).",
+    "tasks": [
+      {
+        "name": "controlenv-t4-a6-v1-s0",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "eff0de1ca438bcf6e958fbd6e5f87b00814c8118",
+        "path": "datasets/kumo/controlenv-t4-a6-v1-s0"
+      }
+    ]
+  },
+  {
+    "name": "satbench",
+    "version": "1.0",
+    "description": "SATBench is a benchmark for evaluating the logical reasoning capabilities of LLMs through logical puzzles derived from Boolean satisfiability (SAT) problems.",
+    "tasks": [
+      {
+        "name": "0",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "a7e262a90d58f411facb05c980ef220713ae52c9",
+        "path": "datasets/satbench/0"
+      }
+    ]
+  },
+  {
+    "name": "spreadsheetbench-verified",
+    "version": "1.0",
+    "description": "A benchmark evaluating AI agents on real-world spreadsheet manipulation tasks (400 tasks from verified_400). Tasks involve Excel file manipulation including formula writing, data transformation, formatting, and conditional logic.",
+    "tasks": [
+      {
+        "name": "46240",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "0ad7209b09780e78c6c80f194e49e353191be1cc",
+        "path": "datasets/spreadsheetbench-verified/46240"
+      }
+    ]
+  },
+  {
+    "name": "labbench",
+    "version": "1.0",
+    "description": "LAB-Bench FigQA: 181 scientific figure reasoning tasks in biology from Future-House LAB-Bench.",
+    "tasks": [
+      {
+        "name": "figqa-0001",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "6bedd7878dc5d6f3456b4d80b781eb3c2d84f262",
+        "path": "datasets/labbench/figqa-0001"
+      }
+    ]
+  },
+  {
+    "name": "pixiu",
+    "version": "parity",
+    "description": "PIXIU: A Large Language Model, Instruction Data and Evaluation Benchmark for Finance. Original benchmark: https://github.com/TheFinAI/PIXIU. Adapter details: https://github.com/laude-institute/harbor/tree/main/adapters/pixiu. Total tasks: 435 across 29 financial NLP datasets.",
+    "tasks": [
+      {
+        "name": "pixiu-fomc-fomc0",
+        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
+        "git_commit_id": "a7eba394a9ecbd4b2d696d94d7ac6aa747a7c1c0",
+        "path": "datasets/pixiu/finben-fomc/pixiu-fomc-fomc0"
+      }
+    ]
+  }
+]

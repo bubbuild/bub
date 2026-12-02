@@ -1,0 +1,14 @@
+{
+  "id": "bub-local",
+  "name": "Bub ACP",
+  "version": "0.6.x",
+  "description": "Run the bundled Bub and Bub ACP server wheels inside a Harbor task container.",
+  "distribution": {
+    "local": {
+      "cmd": "/bin/sh",
+      "args": [
+        "/opt/bub-e2e/acp-start.sh"
+      ]
+    }
+  }
+}
