@@ -14,7 +14,7 @@ Weekly end-to-end runtime verification for Bub built on Harbor `0.27.0` and `bub
 4. **Harbor ACP & profiling:** runs Harbor's built-in `--agent acp` (`e2e/acp/agent.json`, `auth_policy: disabled`, `quiet: true`) with per-case phase timeout caps and a host deadline (`CaseTimeoutError`).
    - `e2e/acp/runner-constraints.txt` pins Harbor's ACP runner bootstrap to `agent-client-protocol==0.12.1`; `e2e/acp/acp-start.sh` unsets `UV_CONSTRAINT` so Bub's isolated venv uses its own SDK.
    - Every task captures FD-3 stdio-safe `py-spy` CPU profiles (`--profile py-spy`, or `--profile memray` for allocation profiling), `getrusage(RUSAGE_SELF)` (`rusage.json`), Bub Tape (`BUB_HOME=/logs/agent/bub-home`), and UTF-8 final-answer export to `/logs/agent/output.txt`.
-5. **Reporting (`report.py`):** checkpoints `summary.json` and `report.md` after each case, separating `unsolved` (clean Bub + ACP run with verifier reward `< 1.0`) from `runtime_defect` (crashes, ACP errors, timeouts, incomplete evidence, or chaos-check failures).
+5. **Reporting (`report.py`):** checkpoints a defect-first `report.md` and a detailed `summary.json` after each case, separating `unsolved` (clean Bub + ACP run with verifier reward `< 1.0`) from `runtime_defect` (crashes, ACP errors, timeouts, incomplete evidence, or chaos-check failures).
 
 ## Cases & Policies
 

@@ -8,7 +8,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from bub_e2e.config import CaseSpec, Policy
+from bub_e2e.config import CaseSpec, Policy, SuiteConfig
 from bub_e2e.report import CaseOutcome, collect_case, read_harbor, read_json, write_json, write_report
 
 _CASE = CaseSpec("test-case", "hello-world@1.0", "hello-world", "smoke", ("weekly",), "runtime-check")
@@ -170,7 +170,7 @@ def test_summary_has_stable_target_and_repro_command_and_runtime_verdict(tmp_pat
     assert first["status"] == CaseOutcome.RUNTIME_DEFECT
     assert first["target_key"] == "e2e/test-case"
     assert summary["chaos_seed"] == _SEED
-    assert set(first) == {
+    assert set(first) >= {
         "case_id",
         "target_key",
         "policy",
@@ -191,13 +191,16 @@ def test_summary_has_stable_target_and_repro_command_and_runtime_verdict(tmp_pat
         "uv run --project e2e bub-e2e run --case test-case --chaos-seed 202649 --model deepseek:example --profile none"
     )
     markdown = (tmp_path / "report.md").read_text()
-    assert "| test-case | runtime-check | runtime_defect |" in markdown
+    assert "| test-case | defect |" in markdown
+    assert first["error_summary"] == "Runtime check failed (verifier reward: 0)"
     assert first["repro_cmd"] in markdown
     assert write_report(tmp_path, [explore], _SEED, options)
     clean = read_json(tmp_path / "summary.json")
     assert clean["has_runtime_defects"] is False
     assert clean["runtime_defect_cases"] == []
     assert clean["cases"][0]["status"] == CaseOutcome.UNSOLVED
+    assert clean["cases"][0]["error_summary"] is None
+    assert "## Defects\n\nNone." in (tmp_path / "report.md").read_text()
 
 
 def test_single_trial_ignores_nested_results_and_reads_legacy_job_dir(tmp_path: Path) -> None:
@@ -306,9 +309,9 @@ def test_report_surfaces_memray_and_agent_diagnostics(tmp_path: Path) -> None:
     assert report["acp"]["errors"] == ["terminal_output_error (terminal term-1): OSError: unable to read"]
     assert report["tape"]["errors"] == report["tape"]["failed_tool_results"] == 1
     markdown = (tmp_path / "report.md").read_text()
-    assert f"[Memory profile (Memray)]({_CASE.id}/{memray.relative_to(case_dir)})" in markdown
-    assert "Failed Tape tool results: 1" in markdown
-    assert "time to first response body byte" in markdown
+    assert "memray.bin" not in markdown
+    assert "## Observations\n\n- test-case: failed Tape tool results: 1" in markdown
+    assert "## Profiling\n\nImport/bootstrap sample share: — (no CPU samples)" in markdown
 
 
 def test_equal_weight_hotspots_are_ordered_by_name_file_and_line_across_hash_seeds(tmp_path: Path) -> None:
@@ -428,3 +431,215 @@ def test_real_harbor_nonzero_agent_exit_is_graceful_fail_only_for_expected_chaos
     explore = collect_case(tmp_path, replace(_CASE, policy="explore", chaos="none"))
     assert explore.status is CaseOutcome.RUNTIME_DEFECT
     assert any("NonZeroAgentExitCodeError" in issue for issue in explore.issues)
+
+
+@pytest.mark.parametrize("source", ["exception.txt", "harbor.log"])
+def test_defect_excerpt_prefers_root_error_and_collapses_missing_agent_evidence(tmp_path: Path, source: str) -> None:
+    case_dir = tmp_path / _CASE.id
+    agent = _make_trial(case_dir, reward=None, exception="RuntimeError")
+    (agent / "acp-summary.json").unlink()
+    (agent / "acp-events.jsonl").unlink()
+    (agent / "bub-home" / "tapes" / "session.jsonl").unlink()
+    compose_error = 'Error response from daemon: invalid mount config for type "bind"'
+    trace = (
+        "Traceback (most recent call last):\n"
+        '  File "/opt/harbor/docker.py", line 809, in _run_docker_compose\n'
+        "    raise RuntimeError(\n"
+        "RuntimeError: Docker compose command failed. Command: docker compose up. Stderr: \n"
+        f"{compose_error}\n"
+        "Results written to /opt/harbor/result.json\n"
+    )
+    expected = compose_error if source == "exception.txt" else "RuntimeError: Docker is not available"
+    (case_dir / "harbor.log").write_text("\x1b[31mRuntimeError: Docker is not available\x1b[0m\n")
+    if source == "exception.txt":
+        (agent.parent / source).write_text(trace)
+
+    assert not write_report(tmp_path, [_CASE], _SEED, {})
+
+    case = read_json(tmp_path / "summary.json")["cases"][0]
+    assert case["error_summary"] == expected
+    assert "Missing Tape JSONL" in case["issues"]
+    assert "Missing ACP artifact: acp-summary.json" in case["issues"]
+    markdown = (tmp_path / "report.md").read_text()
+    assert f"**Error:** `{expected}`" in markdown
+    assert markdown.count("No agent evidence (trial failed before agent start)") == 1
+    assert "**Reproduce:**" in markdown
+    for noise in ("Missing ACP", "Missing Tape", "Traceback", "/opt/harbor/docker.py", "Results written"):
+        assert noise not in markdown
+    assert "## Observations" not in markdown
+
+
+def test_defect_recovers_bounded_excerpt_before_harbor_writes_trial_result(tmp_path: Path) -> None:
+    case_dir = tmp_path / _CASE.id
+    trial = case_dir / "harbor" / "run" / "incomplete__trial"
+    trial.mkdir(parents=True)
+    (trial / "exception.txt").write_text(
+        "Traceback (most recent call last):\n"
+        "RuntimeError: Docker compose command failed. Stderr:\n"
+        "Error response from daemon: invalid mount config\n"
+        "invalid spec: missing verifier host path\n"
+        f"invalid spec: {'x' * 1000}\n"
+        "invalid spec: extra detail\n"
+    )
+
+    assert not write_report(tmp_path, [_CASE], _SEED, {})
+
+    case = read_json(tmp_path / "summary.json")["cases"][0]
+    lines = case["error_summary"].splitlines()
+    assert lines[:2] == ["Error response from daemon: invalid mount config", "invalid spec: missing verifier host path"]
+    assert len(lines) == 3
+    assert len(lines[2]) == 240 and lines[2].endswith("…")
+
+
+def test_defect_keeps_missing_evidence_diagnostics_if_the_agent_started(tmp_path: Path) -> None:
+    agent = _make_trial(tmp_path / _CASE.id, reward=None, exception="AgentTimeoutError")
+    (agent / "bub-home" / "tapes" / "session.jsonl").unlink()
+    assert not write_report(tmp_path, [_CASE], _SEED, {})
+    markdown = (tmp_path / "report.md").read_text()
+    assert "Missing Tape JSONL" in markdown
+    assert "trial failed before agent start" not in markdown
+
+
+_NOISE_FRAMES = [
+    ("_find_and_load", "<frozen importlib._bootstrap>"),
+    ("process 813", None),
+    ("main", "/opt/e2e/rusage_hook.py"),
+    ("_type_check", "/opt/stdlib/typing.py"),
+    ("parse", "/opt/stdlib/ast.py"),
+    ("_init_fn", "/opt/stdlib/dataclasses.py"),
+    ("join", "<frozen posixpath>"),
+    ("exists", "<frozen genericpath>"),
+    ("register", "<frozen abc>"),
+]
+_RUNTIME_FRAMES = [
+    ("run_turn", "bub/core/agent.py"),
+    ("stream_reply", "bub_acp_server/connection.py"),
+    ("chat", "republic/clients.py"),
+    ("model_validate", "pydantic/main.py"),
+    ("request", "httpx/_client.py"),
+    ("_run_once", "asyncio/base_events.py"),
+    ("read", "aiohttp/streams.py"),
+    ("receive", "anyio/streams/memory.py"),
+    ("_log", "loguru/_logger.py"),
+]
+
+
+def _make_sample_profile(agent: Path, index: int) -> None:
+    prefix = f"/opt/venv-{index}/lib/python3.12/site-packages/"
+    frames = [*_NOISE_FRAMES, *((name, prefix + path) for name, path in _RUNTIME_FRAMES)]
+    first_runtime = len(_NOISE_FRAMES)
+    write_json(
+        agent / "profile.speedscope.json",
+        {
+            "shared": {
+                "frames": [{"name": name, "file": source, "line": 123} for name, source in frames],
+            },
+            "profiles": [
+                {
+                    "type": "sampled",
+                    "samples": [
+                        [1, 2, 0, *range(3, first_runtime)],
+                        *[[1, 2, n] for n in range(first_runtime, len(frames))],
+                    ],
+                    "weights": [50, 10 + index, 9, 8, 7, 6, 5, 4, 3, 1],
+                },
+            ],
+        },
+    )
+
+
+def _render_sample(output: Path) -> None:
+    config = SuiteConfig.load()
+    cases = [case for case in config.cases if "weekly" in case.suites]
+    for index, case in enumerate(cases):
+        case_dir = output / case.id
+        if case.id == "kumo-controlenv":
+            trial = case_dir / "harbor" / "run" / "controlenv__trial"
+            trial.mkdir(parents=True)
+            write_json(trial.parent / "result.json", {"n_total_trials": 1, "stats": {"n_completed_trials": 1}})
+            write_json(
+                trial / "result.json", {"trial_name": trial.name, "exception_info": {"exception_type": "RuntimeError"}}
+            )
+            (trial / "exception.txt").write_text(
+                "Traceback (most recent call last):\n"
+                '  File "/opt/harbor/docker.py", line 809, in _run_docker_compose\n'
+                "RuntimeError: Docker compose command failed. Stderr: invalid spec: :/logs/verifier: empty section between colons\n"
+            )
+            continue
+        reward = 0.0 if case.id in {"labbench-figqa", "satbench-0"} else 1.0
+        agent = _make_trial(case_dir, reward=None if case.policy == "expect-graceful-fail" else reward)
+        _make_sample_profile(agent, index)
+        wall = 124.5 if case.id == "spreadsheet-formula" else 10.3 + index * 2
+        write_json(
+            agent / "rusage.json", {"maxrss_kb": (158 + index) * 1024, "utime_s": 1.2 + index / 10, "wall_s": wall}
+        )
+        _jsonl(
+            case_dir / "proxy-events.jsonl",
+            {
+                "seq": 1,
+                "method": "POST",
+                "path": "/v1/chat/completions",
+                "ttfb_ms": 505,
+                "total_ms": 2400 + index * 1000,
+            },
+        )
+        if case.id == "binary-audit-r2":
+            tape = agent / "bub-home" / "tapes" / "session.jsonl"
+            _jsonl(
+                tape,
+                {"kind": "tool_call", "payload": {"calls": [{}] * 17}},
+                {"kind": "tool_result", "payload": {"results": [{"kind": "tool", "message": "failed"}] * 3}},
+                {"kind": "event", "payload": {"name": "loop.finish", "data": {"status": "ok"}}},
+            )
+        if case.chaos != "none":
+            retry_faults = [{"fault": "http-429"}, {"fault": "http-503"}, {"fault": "latency-jitter"}]
+            faults = retry_faults if case.chaos == "retry-seeded" else [{"fault": "sse-drop"}]
+            write_json(case_dir / "chaos-ledger.json", {"faults": faults})
+    assert not write_report(output, cases, _SEED, {"model": config.default_model, "profile": "py-spy", "env": "docker"})
+
+
+def test_weekly_report_is_compact_and_keeps_per_case_evidence_in_json(tmp_path: Path) -> None:
+    _render_sample(tmp_path)
+    markdown = (tmp_path / "report.md").read_text()
+    lines = markdown.splitlines()
+    assert 45 <= len(lines) <= 75
+    assert lines[:2] == [
+        "# Harbor E2E Report",
+        "**Runtime verdict: defects detected** — 1 defect · 6 passed · 1 graceful fail · 2 unsolved"
+        " · Model: `deepseek:deepseek-flash` · Chaos seed: 202649",
+    ]
+    assert [line for line in lines if line.startswith("## ")] == [
+        "## Defects",
+        "## Overview",
+        "## Profiling",
+        "## Observations",
+    ]
+    defects, overview = markdown.split("## Overview", maxsplit=1)
+    assert "kumo-controlenv** (`e2e/kumo-controlenv`)" in defects
+    overview, profiling = overview.split("## Profiling", maxsplit=1)
+    assert overview.count("\n|") == 12  # One header and separator, one row per case.
+    assert "| Case | Status | Reward | Wall | LLM | Avg TTFB | Reqs | Tools (err) | Peak RSS |" in overview
+    assert "10.3s | 2.4s | 505ms | 1 | 2 | 158 MB" in overview
+    assert "| 17 (3) |" in overview
+    profiling, observations = profiling.split("## Observations", maxsplit=1)
+    assert profiling.count("\n|") == 10  # The aggregated table is capped at eight frames.
+    assert "(mean of 9 CPU profiles) · Median peak RSS: 162 MB · Median user CPU: 1.6s" in profiling
+    assert "| run_turn | bub/core/agent.py:123 | 13.0% | 13.0% |" in profiling
+    assert "| stream_reply | bub_acp_server/connection.py:123 |" in profiling
+    assert "/opt/" not in profiling
+    assert "site-packages" not in profiling
+    for name, _ in _NOISE_FRAMES:
+        assert f"| {name} |" not in profiling
+    assert "[CPU profile" not in markdown
+    assert "- hello-world-chaos-retry: recovered after 429 + 503 (seed 202649)" in observations
+    assert "- hello-world-chaos-sse-drop: failed gracefully after sse-drop (seed 202649)" in observations
+    assert "- labbench-figqa: unsolved (reward 0.00)" in observations
+    assert "- spreadsheet-formula: slow run (124.5s)" in observations
+    assert "- binary-audit-r2: failed Tape tool results: 3" in observations
+    assert "kumo-controlenv" not in observations
+    retry = read_json(tmp_path / "summary.json")["cases"][0]
+    assert retry["chaos_fault_count"] == 3
+    assert retry["chaos_faults"][1] == {"fault": "http-503"}
+    assert retry["bootstrap_sample_pct"] == 100 * 50 / 103
+    assert any(frame["file"] == "<frozen importlib._bootstrap>" for frame in retry["hotspots"]["total"])
+    assert retry["artifacts"]["CPU profile (Speedscope)"].endswith("profile.speedscope.json")
