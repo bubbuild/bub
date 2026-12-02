@@ -6,6 +6,7 @@ import NavBar from '@/components/NavBar.astro';
 import Icon from '@/components/ui/Icon.astro';
 import { getLangFromUrl, getHtmlLang, getNavProps, useTranslations } from '@/i18n/utils';
 import { getRepoStats } from '@/lib/github';
+import { Font } from 'astro:assets';
 import { SITE_URL } from 'astro:env/client';
 
 interface Props {
@@ -26,7 +27,7 @@ const htmlLang = getHtmlLang(locale);
 const t = useTranslations(locale);
 const navProps = getNavProps(locale, Astro.url.pathname);
 
-const { starsFormatted: stars } = getRepoStats();
+const { starsFormatted: stars } = await getRepoStats();
 
 const {
   title = t('site.title'),
@@ -56,6 +57,8 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <Font cssVariable="--font-outfit" preload />
+    <Font cssVariable="--font-jetbrains-mono" preload />
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
@@ -95,7 +98,9 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
     <script is:inline>
       (() => {
         const stored = localStorage.getItem('starlight-theme');
-        const dark = stored === 'dark' || (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        const dark =
+          stored === 'dark' ||
+          (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
         document.documentElement.classList.toggle('dark', dark);
         document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
       })();
@@ -104,14 +109,12 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
     <slot name="head" />
   </head>
   <body class={bodyClass}>
-    {skipLink && (
-      <a
-        href="#main-content"
-        class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:bg-primary focus:text-primary-foreground focus:px-4 focus:py-2 focus:text-sm focus:font-semibold"
-      >
-        Skip to main content
-      </a>
-    )}
+    {skipLink && <a
+      href="#main-content"
+      class="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:bg-primary focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-primary-foreground"
+    >
+      Skip to main content
+    </a>}
 
     <NavBar {...navProps} stars={stars} />
 
@@ -119,16 +122,14 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
 
     <Footer homeHref={navProps.homeHref} />
 
-    {backToTop && (
-      <button
-        id="back-to-top"
-        class="fixed right-4 bottom-[max(5rem,env(safe-area-inset-bottom))] z-50 flex h-9 w-9 cursor-pointer items-center justify-center border border-border bg-background/95 text-foreground opacity-0 backdrop-blur-sm transition-all duration-300 hover:bg-secondary pointer-events-none sm:bottom-6 sm:right-6 sm:h-10 sm:w-10"
-        aria-label="Back to top"
-        type="button"
-      >
-        <Icon name="chevronUp" size={16} aria-hidden="true" />
-      </button>
-    )}
+    {backToTop && <button
+      id="back-to-top"
+      class="pointer-events-none fixed right-4 bottom-[max(5rem,env(safe-area-inset-bottom))] z-50 flex h-9 w-9 cursor-pointer items-center justify-center border border-border bg-background/95 text-foreground opacity-0 backdrop-blur-sm transition-all duration-300 hover:bg-secondary sm:right-6 sm:bottom-6 sm:h-10 sm:w-10"
+      aria-label="Back to top"
+      type="button"
+    >
+      <Icon name="chevronUp" size={16} aria-hidden="true" />
+    </button>}
 
     <script>
       import { inView, animate } from 'motion';

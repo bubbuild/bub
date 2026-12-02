@@ -80,10 +80,7 @@ import Icon from '@/components/ui/Icon.astro';
     transition.ready.then(() => {
       document.documentElement.animate(
         {
-          clipPath: [
-            `circle(0px at ${cx}px ${cy}px)`,
-            `circle(${maxR}px at ${cx}px ${cy}px)`,
-          ],
+          clipPath: [`circle(0px at ${cx}px ${cy}px)`, `circle(${maxR}px at ${cx}px ${cy}px)`],
         },
         {
           duration: 420,

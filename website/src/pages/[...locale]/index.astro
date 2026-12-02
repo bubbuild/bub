@@ -24,7 +24,7 @@ const { locale } = Astro.props as { locale: Locale };
 const t = useTranslations(locale);
 const pageData = getLandingPageData(locale);
 const ogImage = locale === 'en' ? '/og/index.png' : `/og/${locale}/index.png`;
-const { contributors } = getRepoStats();
+const { contributors } = await getRepoStats();
 
 const userwallEntries = await getCollection('userwall');
 const testimonialItems = userwallEntries.map((entry) => ({

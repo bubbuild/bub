@@ -99,4 +99,7 @@ jobs:
       - name: Check if documentation can be built
         run: |
           pnpm --dir website install --frozen-lockfile
+          pnpm --dir website check
+          pnpm --dir website fmt:check
+          node --test website/scripts/pele.test.mjs
           pnpm --dir website build

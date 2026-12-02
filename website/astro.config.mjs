@@ -1,6 +1,6 @@
 // @ts-check
 import { fileURLToPath } from 'node:url';
-import { defineConfig, envField } from 'astro/config';
+import { defineConfig, envField, fontProviders } from 'astro/config';
 import tailwindcss from '@tailwindcss/vite';
 import starlight from '@astrojs/starlight';
 import cloudflare from '@astrojs/cloudflare';
@@ -19,9 +19,14 @@ const image_service =
 export default defineConfig({
   // Preserve HTML-aware spacing between inline elements after the Astro 7 upgrade.
   compressHTML: true,
+  // Prefetch internal pages on hover/touch for instant navigation across docs and site pages.
+  prefetch: {
+    prefetchAll: true,
+    defaultStrategy: 'hover',
+  },
   // The site has no per-user state; avoid provisioning an unused SESSION KV namespace.
   session: false,
-  // SSG by default; landing pages opt-in to SSR via `export const prerender = false`.
+  // The site is fully prerendered; Cloudflare Workers serves the generated static assets.
   adapter: cloudflare({
     // Prefer an explicit mode from the calling command so local docs workflows
     // stay deterministic. Fall back to the Astro command name for direct
@@ -30,6 +35,26 @@ export default defineConfig({
     prerenderEnvironment: 'node',
   }),
   site: process.env.SITE_URL ?? 'https://bub.build',
+  fonts: [
+    {
+      provider: fontProviders.fontsource(),
+      name: 'Outfit',
+      cssVariable: '--font-outfit',
+      weights: ['100 900'],
+      styles: ['normal'],
+      subsets: ['latin', 'latin-ext'],
+      fallbacks: ['system-ui', 'sans-serif'],
+    },
+    {
+      provider: fontProviders.fontsource(),
+      name: 'JetBrains Mono',
+      cssVariable: '--font-jetbrains-mono',
+      weights: ['100 800'],
+      styles: ['normal'],
+      subsets: ['latin', 'latin-ext'],
+      fallbacks: ['ui-monospace', 'monospace'],
+    },
+  ],
   env: {
     schema: {
       SITE_URL: envField.string({
@@ -102,6 +127,9 @@ export default defineConfig({
         dark: './src/assets/bub-logo-dark.png',
         alt: 'Bub',
       },
+      components: {
+        Head: './src/components/StarlightHead.astro',
+      },
       // Use the resolved file URL so Vite's module graph reliably
       // includes global.css on every Starlight docs page in dev mode.
       // (Astro scopes CSS per-page from the import graph; with a
@@ -140,22 +168,32 @@ export default defineConfig({
           customSets: [
             {
               label: 'Core SDK',
-              description: 'Embed bub.core.Agent, tools, events, Tape memory, and HTTP services in Python.',
-              paths: ['docs/getting-started', 'docs/getting-started/**', 'docs/concepts/**', 'docs/sdk', 'docs/sdk/**'],
+              description:
+                'Embed bub.core.Agent, tools, events, Tape memory, and HTTP services in Python.',
+              paths: [
+                'docs/getting-started',
+                'docs/getting-started/**',
+                'docs/concepts/**',
+                'docs/sdk',
+                'docs/sdk/**',
+              ],
             },
             {
               label: 'Bub App',
-              description: 'Run and extend the Bub CLI, gateway, tools, skills, subagents, plugins, and deployment.',
+              description:
+                'Run and extend the Bub CLI, gateway, tools, skills, subagents, plugins, and deployment.',
               paths: ['docs/getting-started', 'docs/getting-started/**', 'docs/app/**'],
             },
             {
               label: 'Integrations',
-              description: 'Reuse the Bub app or integrate MCP, Agent Plugins, ACP, AG-UI, local models, storage, and observability.',
+              description:
+                'Reuse the Bub app or integrate MCP, Agent Plugins, ACP, AG-UI, local models, storage, and observability.',
               paths: ['docs/integrations/**'],
             },
             {
               label: 'Reference',
-              description: 'CLI commands, settings, built-in tools, Python API, and plugin hooks reference.',
+              description:
+                'CLI commands, settings, built-in tools, Python API, and plugin hooks reference.',
               paths: ['docs/reference/**'],
             },
           ],
@@ -177,7 +215,11 @@ export default defineConfig({
         {
           label: 'Get started',
           translations: { 'zh-CN': '开始' },
-          items: ['docs/getting-started', 'docs/getting-started/install', 'docs/getting-started/quickstart'],
+          items: [
+            'docs/getting-started',
+            'docs/getting-started/install',
+            'docs/getting-started/quickstart',
+          ],
         },
         {
           label: 'Concepts',
@@ -219,10 +261,7 @@ export default defineConfig({
               label: 'Distribute and deploy',
               translations: { 'zh-CN': '分发与部署' },
               collapsed: false,
-              items: [
-                'docs/app/distribution',
-                'docs/app/deploy',
-              ],
+              items: ['docs/app/distribution', 'docs/app/deploy'],
             },
           ],
         },

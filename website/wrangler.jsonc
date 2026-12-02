@@ -5,7 +5,7 @@
   // `pnpm dev` / `pnpm preview` refuse to start.
   "compatibility_date": "2026-10-03",
   "assets": {
-    "not_found_handling": "404-page"
+    "not_found_handling": "404-page",
   },
   "observability": {
     "enabled": false,
@@ -14,12 +14,12 @@
       "enabled": true,
       "head_sampling_rate": 1,
       "persist": true,
-      "invocation_logs": true
+      "invocation_logs": true,
     },
     "traces": {
       "enabled": false,
       "persist": true,
-      "head_sampling_rate": 1
-    }
-  }
+      "head_sampling_rate": 1,
+    },
+  },
 }

@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "printWidth": 100,
+  "singleQuote": true,
+  "semi": true,
+  "tabWidth": 2,
+  "trailingComma": "all",
+  "astro": {
+    "compressHTML": "html"
+  },
+  "sortTailwindcss": {
+    "stylesheet": "./src/styles/global.css"
+  },
+  "ignorePatterns": [
+    "dist/**",
+    ".astro/**",
+    ".wrangler/**",
+    ".vercel/**",
+    "examples/**",
+    "pnpm-lock.yaml",
+    "**/*.json",
+    "**/*.md",
+    "**/*.mdx"
+  ]
+}

@@ -1,5 +1,5 @@
 ---
-import type { IconProps } from '@lucide/astro';
+import type { LucideProps } from '@lucide/astro';
 import Activity from '@lucide/astro/icons/activity';
 import Anchor from '@lucide/astro/icons/anchor';
 import ArrowLeft from '@lucide/astro/icons/arrow-left';
@@ -62,9 +62,9 @@ const brandIconPaths = {
 
 export type IconName = keyof typeof lucideIcons | keyof typeof brandIconPaths;
 
-interface Props extends IconProps {
+type Props = LucideProps & {
   name: IconName | (string & {});
-}
+};
 
 const { name, size = 24, width, height, class: className, ...restProps } = Astro.props;
 
@@ -72,21 +72,26 @@ const brandPath = brandIconPaths[name as keyof typeof brandIconPaths];
 const LucideComponent = lucideIcons[name as keyof typeof lucideIcons];
 ---
 
-{brandPath
-  ? (
-    <svg
-      xmlns="http://www.w3.org/2000/svg"
-      width={width ?? size}
-      height={height ?? size}
-      viewBox="0 0 24 24"
-      fill="currentColor"
-      stroke="none"
-      aria-hidden={restProps['aria-label'] || restProps['aria-labelledby'] || restProps.title ? undefined : 'true'}
-      class={className}
-      {...restProps}
-    >
-      <path d={brandPath} />
-    </svg>
+{brandPath ? (
+  <svg
+    xmlns="http://www.w3.org/2000/svg"
+    width={width ?? size}
+    height={height ?? size}
+    viewBox="0 0 24 24"
+    fill="currentColor"
+    stroke="none"
+    aria-hidden={
+      restProps['aria-label'] || restProps['aria-labelledby'] || restProps.title
+        ? undefined
+        : 'true'
+    }
+    class={className}
+    {...restProps}
+  >
+    <path d={brandPath} />
+  </svg>
+) : (
+  LucideComponent && (
+    <LucideComponent size={size} width={width} height={height} class={className} {...restProps} />
   )
-  : LucideComponent && <LucideComponent size={size} width={width} height={height} class={className} {...restProps} />
-}
+)}

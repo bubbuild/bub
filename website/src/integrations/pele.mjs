@@ -3,9 +3,17 @@ import { isSatteriProcessor, satteri } from '@astrojs/markdown-satteri';
 import { render } from 'pele';
 
 function escapeAttribute(value) {
-  return value.replace(/[&<>"']/g, (char) => ({
-    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
-  })[char]);
+  return value.replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;',
+      })[char],
+  );
 }
 
 /** @type {import('satteri').MdastPluginDefinition} */
@@ -17,7 +25,8 @@ export const pelePlugin = {
 
     const id = createHash('sha256')
       .update(`${context.fileURL}:${JSON.stringify(node.position)}:${node.value}`)
-      .digest('hex').slice(0, 12);
+      .digest('hex')
+      .slice(0, 12);
     // Fail the build on invalid diagrams, and keep an SVG visible without JavaScript.
     //
     // Pele re-renders against the container width and flips `flowchart LR` to a
@@ -27,8 +36,8 @@ export const pelePlugin = {
     // below scroll horizontally instead.
     const { svg } = render(node.value, {
       idPrefix: `pele-${id}`,
-      fontFamily: 'Outfit Variable, sans-serif',
-      fontFamilyMono: 'JetBrains Mono Variable, monospace',
+      fontFamily: 'Outfit, sans-serif',
+      fontFamilyMono: 'JetBrains Mono, monospace',
       directionBreakpoint: 1,
     });
     return {

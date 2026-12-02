@@ -11,13 +11,7 @@ interface Props {
   loading?: 'eager' | 'lazy';
 }
 
-const {
-  alt = 'Bub',
-  width,
-  height,
-  class: className,
-  loading = 'eager',
-} = Astro.props;
+const { alt = 'Bub', width, height, class: className, loading = 'eager' } = Astro.props;
 ---
 
 <Image

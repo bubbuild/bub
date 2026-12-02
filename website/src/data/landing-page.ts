@@ -94,7 +94,8 @@ const landingPageData: Record<LandingLocale, LandingPageData> = {
     hero: {
       badge: 'Composable · Tape-driven · Channel-agnostic',
       title: 'Bub is a tiny agent runtime, composable with plugins.',
-      description: 'Start with a working agent. Use plugins to change how it thinks, remembers, and connects.',
+      description:
+        'Start with a working agent. Use plugins to change how it thinks, remembers, and connects.',
       primaryHref: '#get-started',
       primaryLabel: 'Get Started',
       secondaryHref: '/docs/getting-started/',
@@ -113,7 +114,8 @@ const landingPageData: Record<LandingLocale, LandingPageData> = {
           },
           {
             label: 'Windows',
-            command: 'powershell -ExecutionPolicy ByPass -c "irm https://bub.build/install.ps1 | iex"',
+            command:
+              'powershell -ExecutionPolicy ByPass -c "irm https://bub.build/install.ps1 | iex"',
           },
         ],
       },
@@ -121,7 +123,8 @@ const landingPageData: Record<LandingLocale, LandingPageData> = {
     features: {
       eyebrow: 'Features',
       heading: 'Every decision has a reason.',
-      subheading: 'Bub was designed for real multi-agent collaboration from day one — not retrofitted for it.',
+      subheading:
+        'Bub was designed for real multi-agent collaboration from day one — not retrofitted for it.',
       features: [
         {
           icon: 'webhook',
@@ -169,7 +172,8 @@ const landingPageData: Record<LandingLocale, LandingPageData> = {
         {
           icon: 'wrench',
           title: 'Define your own tools',
-          description: 'Use Python functions to bring your own logic and extend what the Agent can do.',
+          description:
+            'Use Python functions to bring your own logic and extend what the Agent can do.',
         },
         {
           icon: 'activity',
@@ -239,7 +243,8 @@ const landingPageData: Record<LandingLocale, LandingPageData> = {
           },
           {
             label: 'Windows',
-            command: 'powershell -ExecutionPolicy ByPass -c "irm https://bub.build/install.ps1 | iex"',
+            command:
+              'powershell -ExecutionPolicy ByPass -c "irm https://bub.build/install.ps1 | iex"',
           },
         ],
       },
@@ -312,7 +317,10 @@ const landingPageData: Record<LandingLocale, LandingPageData> = {
     hookIntro: {
       eyebrow: '架构',
       heading: '处处都是 Hooks。',
-      description: ['Bub 中每个阶段都是一个可插拔的 hook。', '通过注册你自己的 hook 覆盖任意阶段。无需 fork。'],
+      description: [
+        'Bub 中每个阶段都是一个可插拔的 hook。',
+        '通过注册你自己的 hook 覆盖任意阶段。无需 fork。',
+      ],
       hookStages: [
         { name: 'resolve_session', note: '路由到正确的会话' },
         { name: 'load_state', note: '从 tape 重建上下文' },
