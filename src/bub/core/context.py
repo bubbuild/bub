@@ -11,6 +11,8 @@ import republic
 from bub.core.tape import TapeContext, TapeEntry, to_message
 from bub.core.tools import result_content
 
+INTERRUPTED_TOOL_RESULT = "[interrupted: the run stopped before this tool call returned a result]"
+
 
 def default_tape_context() -> TapeContext:
     """Return a context that replays the chat recorded by the agent loop, tool calls included, since the last anchor."""
@@ -26,16 +28,27 @@ def _select_messages(entries: Iterable[TapeEntry], _context: TapeContext) -> lis
     for entry in entries:
         match entry.kind:
             case "anchor":
+                _close_pending_calls(messages, pending_calls)
                 messages.append(_anchor_message(entry))
             case "message":
                 if isinstance(entry.payload, dict):
+                    _close_pending_calls(messages, pending_calls)
                     messages.append(to_message(entry.payload, calls))
             case "tool_call":
+                _close_pending_calls(messages, pending_calls)
                 pending_calls = _append_tool_call_entry(messages, calls, entry)
             case "tool_result":
                 _append_tool_result_entry(messages, pending_calls, entry)
                 pending_calls = []
+    _close_pending_calls(messages, pending_calls)
     return messages
+
+
+def _close_pending_calls(messages: list[republic.Message], pending_calls: list[republic.ToolCall]) -> None:
+    """Answer calls whose results were never recorded, as when the process died mid-step."""
+    for call in pending_calls:
+        messages.append(republic.tool(call, INTERRUPTED_TOOL_RESULT, is_error=True))
+    pending_calls.clear()
 
 
 def _anchor_message(entry: TapeEntry) -> republic.Message:

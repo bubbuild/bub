@@ -5,6 +5,7 @@ import inspect
 import itertools
 import json
 import threading
+import uuid
 from collections.abc import Coroutine, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, time
@@ -227,11 +228,12 @@ class InMemoryTapeStore(InMemoryQueryMixin):
         self._tapes.pop(tape, None)
         self._next_id.pop(tape, None)
 
-    def read(self, tape: str) -> list[TapeEntry] | None:
+    def read(self, tape: str, start: int = 0) -> list[TapeEntry] | None:
+        """Return copies of the tape's entries, skipping the first ``start``."""
         entries = self._tapes.get(tape)
         if entries is None:
             return None
-        return [entry.copy() for entry in entries]
+        return [entry.copy() for entry in entries[start:]]
 
     def append(self, tape: str, entry: TapeEntry) -> None:
         next_id = self._next_id.get(tape, 1)
@@ -281,14 +283,39 @@ class UnavailableTapeStore:
         self._raise()
 
 
+FORK_META_KEY = "fork_id"
+
+
 class ForkTapeStore:
-    def __init__(self, parent: AsyncTapeStore, tape: str, *, sidecars: Iterable[str] = ()) -> None:
+    """An overlay on ``parent`` for one tape and its sidecar tapes.
+
+    Entries appended to those tapes are kept in memory as written, so reads return them
+    with their media content. The parent gets a copy holding only the text parts.
+
+    With ``write_through``, each entry is copied to the parent as it is appended, so a
+    run's records survive the process. A copy that fails to write is retried, in order,
+    by the next append and by :meth:`merge_back`. Without it, nothing reaches the parent
+    until :meth:`merge_back`.
+
+    Copies in the parent carry the fork's ID in ``meta["fork_id"]``; the fork skips them
+    when it reads the parent, and returns its own entries instead.
+    """
+
+    def __init__(
+        self, parent: AsyncTapeStore, tape: str, *, sidecars: Iterable[str] = (), write_through: bool = False
+    ) -> None:
         self._parent = parent
         self._store = InMemoryTapeStore()
         self._tape = tape
         self._sidecars = tuple(dict.fromkeys(sidecars))
         self._managed_tapes = {tape, *self._sidecars}
+        self._write_through = write_through
+        self._fork_id = uuid.uuid4().hex[:12]
         self._reset_tapes: set[str] = set()
+        self._pending_resets: set[str] = set()
+        self._flushed: dict[str, int] = {}
+        self._flush_failed: set[str] = set()
+        self._flush_lock = asyncio.Lock()
 
     async def list_tapes(self) -> list[str]:
         return await self._parent.list_tapes()
@@ -297,8 +324,13 @@ class ForkTapeStore:
         if tape not in self._managed_tapes:
             await self._parent.reset(tape)
             return
-        self._store.reset(tape)
-        self._reset_tapes.add(tape)
+        async with self._flush_lock:
+            self._store.reset(tape)
+            self._reset_tapes.add(tape)
+            self._pending_resets.add(tape)
+            self._flushed.pop(tape, None)
+        if self._write_through:
+            await self._write_through_flush(tape)
 
     async def fetch_all(self, query: TapeQuery[AsyncTapeStore]) -> Iterable[TapeEntry]:
         if query.tape not in self._managed_tapes:
@@ -307,10 +339,13 @@ class ForkTapeStore:
         bounds = _parse_datetime_range(*query._between_dates) if query._between_dates is not None else None
         parent_entries: Iterable[TapeEntry] = []
         if query.tape not in self._reset_tapes:
+            # The parent counts this fork's copies toward a limit, so apply the limit here.
+            parent_query = replace(query, _limit=None) if self._flushed.get(query.tape) else query
             try:
-                parent_entries = await self._parent.fetch_all(query)
+                fetched = await self._parent.fetch_all(parent_query)
             except Exception:
-                parent_entries = []
+                fetched = []
+            parent_entries = (entry for entry in fetched if entry.meta.get(FORK_META_KEY) != self._fork_id)
         this_entries: list[TapeEntry] = []
         for entry in self._store.read(query.tape) or []:
             if entry.kind == "anchor":  # noqa: SIM102
@@ -352,17 +387,45 @@ class ForkTapeStore:
             await self._parent.append(tape, redacted)
             return
         self._store.append(tape, entry)
+        if self._write_through:
+            await self._write_through_flush(tape)
+
+    async def _flush(self, tape: str) -> int:
+        """Copy the tape's entries that the parent does not hold yet, and return how many."""
+        async with self._flush_lock:
+            if tape in self._pending_resets:
+                await self._parent.reset(tape)
+                self._pending_resets.discard(tape)
+            start = self._flushed.get(tape, 0)
+            entries = self._store.read(tape, start) or []
+            for offset, entry in enumerate(entries, start=1):
+                self._redact_payload(entry.payload)
+                entry.meta[FORK_META_KEY] = self._fork_id
+                try:
+                    await self._parent.append(tape, entry)
+                except asyncio.CancelledError:
+                    # A store that writes in a thread completes the write; do not repeat it.
+                    self._flushed[tape] = start + offset
+                    raise
+                self._flushed[tape] = start + offset
+            return len(entries)
+
+    async def _write_through_flush(self, tape: str) -> None:
+        try:
+            await self._flush(tape)
+        except Exception as exc:
+            if tape not in self._flush_failed:
+                self._flush_failed.add(tape)
+                logger.warning('Failed to write tape "{}" through its fork, will retry: {}', tape, exc)
+        else:
+            self._flush_failed.discard(tape)
 
     async def merge_back(self) -> None:
+        """Copy every entry the parent does not hold yet. A main tape failure is raised."""
         total = 0
         for sidecar in self._sidecars:
-            entries = self._store.read(sidecar) or []
             try:
-                if sidecar in self._reset_tapes:
-                    await self._parent.reset(sidecar)
-                for entry in entries:
-                    self._redact_payload(entry.payload)
-                    await self._parent.append(sidecar, entry)
+                total += await self._flush(sidecar)
             except Exception as exc:
                 logger.warning('Failed to merge sidecar "{}" into tape "{}": {}', sidecar, self._tape, exc)
                 self._store.append(
@@ -373,16 +436,8 @@ class ForkTapeStore:
                         context=False,
                     ),
                 )
-            else:
-                total += len(entries)
 
-        if self._tape in self._reset_tapes:
-            await self._parent.reset(self._tape)
-        entries = self._store.read(self._tape) or []
-        for entry in entries:
-            self._redact_payload(entry.payload)
-            await self._parent.append(self._tape, entry)
-        total += len(entries)
+        total += await self._flush(self._tape)
         if total:
             logger.info('Merged {} entries into tape fork "{}"', total, self._tape)
 

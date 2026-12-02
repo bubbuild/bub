@@ -149,3 +149,105 @@ async def test_fork_tape_rejects_invalid_date_bounds(start: str, end: str | None
         with pytest.raises(BubError) as caught:
             await fork.search(fork.query().between_dates(start, end))
         assert caught.value.kind is ErrorKind.INVALID_INPUT
+
+
+class _FlakyStore(AsyncTapeStoreAdapter):
+    """A parent store whose appends fail while ``failing`` is set."""
+
+    failing = False
+
+    async def append(self, tape: str, entry: TapeEntry) -> None:
+        if self.failing:
+            raise OSError("disk full")
+        await super().append(tape, entry)
+
+
+def _names(entries: list[TapeEntry] | None) -> list[str]:
+    return [entry.payload["name"] for entry in entries or []]
+
+
+@pytest.mark.asyncio
+async def test_write_through_fork_persists_text_only_copy_while_reads_keep_media() -> None:
+    parent = InMemoryTapeStore()
+    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape", write_through=True)
+    media_content = [
+        {"type": "text", "text": "describe this"},
+        {"type": "image", "media_type": "image/png", "url": "data:image/png;base64,AAAA"},
+    ]
+
+    await store.append("test-tape", TapeEntry.message({"role": "user", "content": media_content}))
+
+    persisted = parent.read("test-tape") or []
+    assert [entry.payload["content"] for entry in persisted] == [[{"type": "text", "text": "describe this"}]]
+    in_run = list(await store.fetch_all(TapeQuery(tape="test-tape", store=store)))
+    assert [entry.payload["content"] for entry in in_run] == [media_content]
+
+    await store.merge_back()
+
+    assert len(parent.read("test-tape") or []) == 1
+
+
+@pytest.mark.asyncio
+async def test_write_through_fork_limit_counts_parent_entries_written_by_others() -> None:
+    parent = InMemoryTapeStore()
+    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape", write_through=True)
+    parent.append("test-tape", TapeEntry.event(name="before"))
+    await store.append("test-tape", TapeEntry.event(name="inside"))
+    parent.append("test-tape", TapeEntry.event(name="other"))
+
+    entries = list(await store.fetch_all(TapeQuery(tape="test-tape", store=store).limit(2)))
+
+    assert _names(entries) == ["before", "other"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_fork_reads_only_entries_after_its_own_anchor() -> None:
+    parent = InMemoryTapeStore()
+    root = Tape(AsyncTapeStoreAdapter(parent), TapeContext()).scoped("test-tape")
+    await root.handoff(name="first")
+    await root.append_event("before", {})
+
+    async with root.fork_tape() as fork:
+        await fork.handoff(name="second")
+        await fork.append_event("inside", {})
+
+        assert _names(await fork.search(fork.query().last_anchor())) == ["handoff", "inside"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_fork_reset_replaces_parent_entries_at_once() -> None:
+    parent = InMemoryTapeStore()
+    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape", write_through=True)
+    parent.append("test-tape", TapeEntry.event(name="before"))
+
+    await store.reset("test-tape")
+    assert not parent.read("test-tape")
+
+    await store.append("test-tape", TapeEntry.event(name="inside"))
+    assert _names(parent.read("test-tape")) == ["inside"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_fork_retries_failed_writes_in_order() -> None:
+    parent = InMemoryTapeStore()
+    flaky = _FlakyStore(parent)
+    store = ForkTapeStore(flaky, "test-tape", write_through=True)
+
+    flaky.failing = True
+    await store.append("test-tape", TapeEntry.event(name="first"))
+    assert not parent.read("test-tape")
+
+    flaky.failing = False
+    await store.append("test-tape", TapeEntry.event(name="second"))
+    assert _names(parent.read("test-tape")) == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_write_through_fork_merge_back_raises_when_main_tape_still_fails() -> None:
+    flaky = _FlakyStore(InMemoryTapeStore())
+    store = ForkTapeStore(flaky, "test-tape", write_through=True)
+    flaky.failing = True
+    await store.append("test-tape", TapeEntry.event(name="first"))
+
+    with pytest.raises(OSError, match="disk full"):
+        await store.merge_back()
