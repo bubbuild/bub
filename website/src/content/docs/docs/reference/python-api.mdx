@@ -238,6 +238,9 @@ class Tool:
     def to_schema(self) -> dict[str, Any]: ...
 
     @classmethod
+    def failing(cls, name: str, error: BubError) -> Tool: ...
+
+    @classmethod
     def from_callable(
         cls,
         func: Callable[..., Any],
@@ -738,6 +741,7 @@ class ChatFinished(TapeEvent):
     tool_results: list[Any] | None = None
     usage: dict[str, Any] | None = None
     provider: str | None = None
+    finish_reason: str | None = None
     assistant_fields: dict[str, Any] = field(default_factory=dict)
     error: BubError | None = None
     context_error: BubError | None = None
@@ -756,7 +760,7 @@ class ChatFinished(TapeEvent):
 | `LLMCallFinished` | After success or an ordinary provider failure | `request` and the aggregated `result` (`LLMCallResult`) |
 | `ToolCallStarted` | Before a local tool runs | Replace `call`; set `decision` (`proceed` / `deny` / `replace`) |
 | `ToolCallFinished` | Tool success, failure, denial, or replacement | `call` and `result` (assign `event.result.result` to change the model-facing result) |
-| `ChatFinished` | When a Step's exchange is ready to be recorded | `new_messages`, `response_text`, `tool_calls`, `tool_results`, `usage`, `error` |
+| `ChatFinished` | When a Step's exchange is ready to be recorded | `new_messages`, `response_text`, `tool_calls`, `tool_results`, `usage`, `finish_reason`, `error` |
 | `CommandFinished` | A direct command succeeds or fails | `line`, `name`, `status`, `elapsed_ms`, `output` |
 
 - `RunFinished` fires when the stream closes; a Run closed before iterating ends as `cancelled` with zero steps. `LLMCallFinished` and `ToolCallFinished` do not cover every cancellation path.

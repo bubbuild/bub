@@ -238,6 +238,9 @@ class Tool:
     def to_schema(self) -> dict[str, Any]: ...
 
     @classmethod
+    def failing(cls, name: str, error: BubError) -> Tool: ...
+
+    @classmethod
     def from_callable(
         cls,
         func: Callable[..., Any],
@@ -738,6 +741,7 @@ class ChatFinished(TapeEvent):
     tool_results: list[Any] | None = None
     usage: dict[str, Any] | None = None
     provider: str | None = None
+    finish_reason: str | None = None
     assistant_fields: dict[str, Any] = field(default_factory=dict)
     error: BubError | None = None
     context_error: BubError | None = None
@@ -756,7 +760,7 @@ class ChatFinished(TapeEvent):
 | `LLMCallFinished` | 模型调用成功或因普通异常失败后 | `request` 与汇总后的 `result` |
 | `ToolCallStarted` | 本地工具执行之前 | 替换 `call`；或设置 `decision`（`proceed` / `deny` / `replace`） |
 | `ToolCallFinished` | 工具成功、失败、被拒绝或被替代后 | `call` 与 `result`（可给 `event.result.result` 赋值以替换面向模型的结果） |
-| `ChatFinished` | 当前 Step 的对话和工具往返准备写入 Tape 时 | `new_messages`、`response_text`、`tool_calls`、`tool_results`、`usage`、`error` |
+| `ChatFinished` | 当前 Step 的对话和工具往返准备写入 Tape 时 | `new_messages`、`response_text`、`tool_calls`、`tool_results`、`usage`、`finish_reason`、`error` |
 | `CommandFinished` | 直接命令执行成功或失败时 | `line`、`name`、`status`、`elapsed_ms`、`output` |
 
 - `RunFinished` 在事件流关闭时发出；尚未迭代就关闭的 Run 以 `status="cancelled"`、`steps=0` 结束。`LLMCallFinished` 和 `ToolCallFinished` 不保证覆盖外部取消路径。
