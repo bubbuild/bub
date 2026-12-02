@@ -206,6 +206,22 @@ async def test_fork_reads_another_forks_entries_only_after_that_fork_is_flushed(
 
 
 @pytest.mark.asyncio
+async def test_keyed_fork_reads_copies_an_earlier_fork_wrote_under_the_same_key() -> None:
+    backing = InMemoryTapeStore()
+    parent = AsyncTapeStoreAdapter(backing)
+    earlier = ForkTapeStore(parent, "test-tape", write_through=True, key="thread-1")
+    await earlier.append("test-tape", TapeEntry.event(name="earlier"))
+    await earlier.flush()
+    later = ForkTapeStore(parent, "test-tape", write_through=True, key="thread-1")
+    await later.append("test-tape", TapeEntry.event(name="later"))
+    other = ForkTapeStore(parent, "test-tape", write_through=True, key="thread-2")
+
+    assert _names(list(await later.fetch_all(TapeQuery(tape="test-tape", store=later)))) == ["earlier", "later"]
+    assert _names(list(await other.fetch_all(TapeQuery(tape="test-tape", store=other)))) == ["earlier"]
+    assert [entry.meta["fork_id"] for entry in backing.read("test-tape") or []] == ["thread-1", "thread-1"]
+
+
+@pytest.mark.asyncio
 async def test_fork_keeps_its_context_when_an_unflushed_fork_adds_an_anchor() -> None:
     root = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), TapeContext()).scoped("test-tape")
     await root.handoff(name="first")

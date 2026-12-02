@@ -252,14 +252,27 @@ As a reminder, custom business events written via `append_event()` are persisted
 
 ## Tape forks and `merge_back` {#forks-and-merges}
 
-Each `agent.run()` works on a temporary Tape fork of the main Tape. The fork keeps the Run's entries in memory as written, and copies each one to the main Tape as soon as it is appended:
+By default `agent.run()` writes each entry straight to the Tape, as it is recorded. That is enough while Runs on a Tape take turns. When Runs on the same Tape overlap, pass a `fork_key` to each so they do not read each other's unfinished work:
+
+```python ins={5}
+async with agent.run(
+    prompt,
+    model=model,
+    tape="support-42",
+    fork_key="thread-7",
+) as stream:
+    async for event in stream:
+        ...
+```
+
+A Run with a `fork_key` works on a temporary Tape fork of the main Tape. The fork keeps the Run's entries in memory as written, and copies each one to the main Tape as soon as it is appended. Until the Run ends, forks with a different key do not read those copies. In a Bub app, a turn gets its `fork_key` from the inbound message's `context["thread_id"]`; messages without one write to the session's Tape directly.
 
 ```mermaid
 sequenceDiagram
     participant Host as Host
     participant Fork as Run Tape fork
     participant Main as Main Tape
-    Host->>Fork: Enter agent.run(), record on fork
+    Host->>Fork: Enter agent.run(fork_key=...), record on fork
     loop Each entry
         Host->>Fork: Append model output, tool I/O, or an event
         Fork->>Main: Write a copy at once (by default)
@@ -270,12 +283,12 @@ sequenceDiagram
 
 Two details follow from this:
 
-- **Records reach the main Tape during the Run, not when it succeeds.** If a Run fails partway, is cancelled, or the process is killed, the steps already recorded stay on the main Tape. Should the process die between a tool call and its result, the default context answers that call with an "interrupted" error result on the next Run.
-- **The copy on the main Tape holds only the text parts of a message.** Images and other media stay in the fork, where the Run's later steps still read them. Each copy carries the fork's ID in `meta["fork_id"]`.
+- **Records reach the main Tape during the Run, not when it succeeds**, with or without a fork. If a Run fails partway, is cancelled, or the process is killed, the steps already recorded stay on the main Tape. Should the process die between a tool call and its result, the default context answers that call with an "interrupted" error result on the next Run.
+- **A fork's copy on the main Tape holds only the text parts of a message.** Images and other media stay in the fork, where the Run's later steps still read them. Each copy carries the `fork_key` in `meta["fork_id"]`. A Run without a fork records messages whole, media included.
 
 A copy that fails to write does not stop the Run: the fork retries it, in order, with the next entry and once more when the stream closes, where a failure on the main Tape is raised.
 
-To discard a Run's records on exit (e.g., for dry runs or previews), pass `merge_back=False`:
+To discard a Run's records on exit (e.g., for dry runs or previews), pass `merge_back=False`. The Run then works on a fork that never writes to the main Tape:
 
 ```python ins={5}
 async with agent.run(
@@ -288,7 +301,7 @@ async with agent.run(
         ...
 ```
 
-You can also control fork scope explicitly with `agent.session(name, merge_back=...)` or `tape.fork_tape(merge_back=...)`.
+You can also control fork scope explicitly with `agent.session(name, merge_back=..., fork_key=...)` or `tape.fork_tape(merge_back=..., key=...)`.
 
 :::caution
 Tape forks manage conversation history only and **do not roll back external side effects**. Even with `merge_back=False`, file edits, HTTP calls, or database writes performed by tools are not undone.

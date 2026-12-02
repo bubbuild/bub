@@ -252,14 +252,27 @@ async def add_order_note(note: str, *, context: ToolContext) -> str:
 
 ## 分支与合并策略（`merge_back`） {#forks-and-merges}
 
-每次调用 `agent.run()` 时，Bub 会从主 Tape 派生一个临时分支来记录本次运行。分支在内存中保留原始条目，并在每条写入时立即把副本写到主 Tape：
+默认情况下，`agent.run()` 把每条记录直接写入 Tape。同一条 Tape 上的 Run 依次执行时，这样就够了。如果同一条 Tape 上的多个 Run 会同时进行，给每个 Run 传入 `fork_key`，它们就不会读到彼此尚未完成的记录：
+
+```python ins={5}
+async with agent.run(
+    prompt,
+    model=model,
+    tape="support-42",
+    fork_key="thread-7",
+) as stream:
+    async for event in stream:
+        ...
+```
+
+带 `fork_key` 的 Run 在主 Tape 的临时分支上运行。分支在内存中保留原始条目，并在每条写入时立即把副本写到主 Tape；在该 Run 结束前，其他 key 的分支不会读到这些副本。在 Bub 应用中，一次对话的 `fork_key` 取自入站消息的 `context["thread_id"]`；没有 `thread_id` 的消息直接写入会话 Tape。
 
 ```mermaid
 sequenceDiagram
     participant Host as 宿主程序
     participant Fork as 本次 Run 的 Tape 分支
     participant Main as 主 Tape
-    Host->>Fork: 进入 agent.run()，在分支上记录
+    Host->>Fork: 进入 agent.run(fork_key=...)，在分支上记录
     loop 每条记录
         Host->>Fork: 写入模型输出、工具往返或事件
         Fork->>Main: 默认立即写入一份副本
@@ -270,12 +283,12 @@ sequenceDiagram
 
 由此有两点需要注意：
 
-- **记录在运行过程中就写入主 Tape，而不是等任务成功。** 即使中途报错、取消或进程被杀，此前已记录的步骤都保留在主 Tape 上。如果进程恰好在工具调用与其结果之间退出，默认上下文会在下次运行时为该调用补一条“已中断”的错误结果。
-- **主 Tape 上的副本只保留消息的文本部分。** 图片等媒体内容留在分支里，本次运行的后续步骤仍能读到。每份副本的 `meta["fork_id"]` 记录了分支 ID。
+- **无论是否使用分支，记录都在运行过程中写入主 Tape，而不是等任务成功。** 即使中途报错、取消或进程被杀，此前已记录的步骤都保留在主 Tape 上。如果进程恰好在工具调用与其结果之间退出，默认上下文会在下次运行时为该调用补一条“已中断”的错误结果。
+- **分支写到主 Tape 的副本只保留消息的文本部分。** 图片等媒体内容留在分支里，本次运行的后续步骤仍能读到。每份副本的 `meta["fork_id"]` 记录了 `fork_key`。不使用分支的 Run 则完整记录消息，包括媒体内容。
 
 副本写入失败不会中断运行：分支会在写下一条记录时按顺序重试，并在流关闭时再试一次；此时主 Tape 仍写入失败则抛出异常。
 
-若希望某次运行不修改原有会话历史（如预览或试运行），可设置 `merge_back=False`：
+若希望某次运行不修改原有会话历史（如预览或试运行），可设置 `merge_back=False`，此时 Run 在一个不写入主 Tape 的分支上运行：
 
 ```python ins={5}
 async with agent.run(
@@ -288,7 +301,7 @@ async with agent.run(
         ...
 ```
 
-也可通过 `agent.session(name, merge_back=...)` 或 `tape.fork_tape(merge_back=...)` 手动控制分支作用域。
+也可通过 `agent.session(name, merge_back=..., fork_key=...)` 或 `tape.fork_tape(merge_back=..., key=...)` 手动控制分支作用域。
 
 :::caution
 Tape 分支仅管理会话记录，**不回滚外部系统副作用**。即使设置 `merge_back=False`，工具已修改的文件、发出的网络请求或数据库写入也不会撤销。

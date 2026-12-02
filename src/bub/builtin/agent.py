@@ -116,13 +116,15 @@ class BubAgent(core.Agent):
 
         Args:
             session_id: Session identity within the workspace. A ``temp/`` prefix
-                prevents the turn's fork from merging back into its parent tape.
+                keeps the turn's records out of the session's tape.
             prompt: User content (text, images, audio and video); legacy text and content blocks are converted.
                 A text-only prompt beginning with this agent's command prefix after
                 stripping whitespace invokes a command.
             state: Mutable turn state. None loads state through framework hooks
                 using this agent's store; supplied state skips that loading.
-                The current agent is always bound into the state.
+                The current agent is always bound into the state. With a
+                ``_runtime_thread_id``, the turn works on a tape fork keyed by it;
+                otherwise it writes to the session's tape directly.
             model: Per-turn override, ahead of the state and configured model.
             allowed_skills: Case-insensitive skill names available to this turn;
                 None leaves discovery unrestricted.
@@ -173,6 +175,7 @@ class BubAgent(core.Agent):
             tape=tape_name if fork_from is None else fork_from,
             state=state,
             merge_back=fork_from is None and not session_id.startswith("temp/"),
+            fork_key=str(thread_id) if (thread_id := state.get("_runtime_thread_id")) else None,
             metadata=metadata,
         )
 
