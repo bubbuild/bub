@@ -310,7 +310,7 @@ class SubagentManager:
     async def wait(self, tasks: Iterable[SubagentTask], timeout: float | None, *, any_task: bool = False) -> None:
         """Wait until every task (or, with ``any_task``, one) ends or ``timeout`` seconds pass.
 
-        Ended tasks count as delivered: their results go to the waiter, not to a notification.
+        When the wait returns normally, ended tasks count as delivered to the waiter.
         """
         tasks = list(tasks)
         if not tasks:
@@ -784,7 +784,8 @@ async def deliver_subagent_results(event: MessagesPending) -> None:
     if not tasks:
         return
     if not event.messages:
-        await subagent_manager.wait([task for task in tasks if not task.done], None, any_task=True)
+        # Tasks can reach a terminal status before cleanup and still send a steering notification.
+        await subagent_manager.wait(tasks, None, any_task=True)
     for task in tasks:
         if task.done:
             task.delivered = True
