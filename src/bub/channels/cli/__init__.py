@@ -22,7 +22,7 @@ from prompt_toolkit.layout import ConditionalContainer, FormattedTextControl, HS
 from prompt_toolkit.layout.dimension import Dimension
 from prompt_toolkit.patch_stdout import patch_stdout
 from rich import get_console
-from rich.spinner import SPINNERS
+from rich.spinner import Spinner
 from rich.text import Text
 from rich.tree import Tree
 
@@ -46,8 +46,9 @@ from bub.core.tape import TapeInfo, session_tape_name
 from bub.envelope import Envelope, field_of
 from bub.streaming import StreamEvent
 
-_GENERATION_SPINNER: str = SPINNERS["dots"]["frames"]  # type: ignore[assignment]
-_PROMPT_REFRESH_INTERVAL: float = SPINNERS["dots"]["interval"] / 1000.0  # type: ignore[operator]
+_DOTS_SPINNER = Spinner("dots")
+_GENERATION_SPINNER = tuple(_DOTS_SPINNER.frames)
+_PROMPT_REFRESH_INTERVAL = _DOTS_SPINNER.interval / 1000.0
 
 
 def _is_positive_number(value: Any) -> TypeGuard[float]:

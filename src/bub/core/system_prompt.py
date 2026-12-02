@@ -6,7 +6,7 @@ import inspect
 from collections.abc import Awaitable, Callable, Iterable
 from contextlib import suppress
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, TypeVar, cast
 
 from bub.prompt import UserContent
 from bub.turn import TurnState
@@ -59,7 +59,7 @@ class SystemPrompt:
         if isinstance(value, SystemPrompt):
             return cls(value.sections)
         if isinstance(value, str) or callable(value):
-            return cls([value])
+            return cls([cast(PromptSection, value)])
         return cls(value)
 
     @property

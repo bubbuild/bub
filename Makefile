@@ -19,8 +19,8 @@ check: ## Validate lockfile, run prek across the repo, and type-check src
 	uv lock --locked
 	@echo "==> Running prek hooks"
 	uv run prek run -a
-	@echo "==> Running mypy on src"
-	uv run mypy src
+	@echo "==> Running ty on src"
+	uv run ty check
 
 vulture: ## Run the optional unused-code check
 	@echo "==> Running vulture via prek"

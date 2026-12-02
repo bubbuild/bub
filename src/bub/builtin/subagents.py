@@ -23,7 +23,7 @@ import asyncio
 import contextlib
 import time
 import uuid
-from collections.abc import AsyncIterator, Collection, Iterable
+from collections.abc import AsyncGenerator, Collection, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -253,7 +253,7 @@ class SubagentManager:
         self._slots_loop: asyncio.AbstractEventLoop | None = None
 
     @contextlib.asynccontextmanager
-    async def lifespan(self) -> AsyncIterator[None]:
+    async def lifespan(self) -> AsyncGenerator[None, None]:
         """Cancel the subagent tasks still running when this runtime exits."""
         try:
             yield
@@ -391,7 +391,7 @@ class SubagentManager:
             self._tasks.pop(task.task_id, None)
 
     @contextlib.asynccontextmanager
-    async def _slot(self) -> AsyncIterator[None]:
+    async def _slot(self) -> AsyncGenerator[None, None]:
         from bub.builtin.settings import load_settings
 
         loop = asyncio.get_running_loop()

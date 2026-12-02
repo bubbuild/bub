@@ -227,7 +227,7 @@ def _render_skill(result: SkillList | SkillContent | ToolFailure) -> str:
     if "error" in result:
         return f"({result['error']})"
     if "skills" in result:
-        return "Available skills:\n" + "\n".join(f"- {name}" for name in result["skills"])
+        return "Available skills:\n" + "\n".join(f"- {name}" for name in cast(SkillList, result)["skills"])
     return f"Location: {result['location']}\n---\n{result['content'] or '(no content)'}"
 
 

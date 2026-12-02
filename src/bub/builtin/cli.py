@@ -11,6 +11,7 @@ import sys
 from functools import lru_cache
 from importlib import metadata
 from pathlib import Path
+from typing import Protocol, runtime_checkable
 from urllib.parse import unquote, urlsplit
 from urllib.request import url2pathname
 
@@ -152,6 +153,13 @@ def gateway(
     asyncio.run(manager.listen_and_run())
 
 
+@runtime_checkable
+class _ChatChannel(Protocol):
+    def set_metadata(
+        self, *, chat_id: str | None = None, session_id: str | None = None, initial_prompt: str | None = None
+    ) -> None: ...
+
+
 def chat(
     ctx: typer.Context,
     initial_prompt: str | None = typer.Argument(None, help="Initial message to submit before interactive input"),
@@ -168,9 +176,12 @@ def chat(
     if channel is None:
         typer.echo("CLI channel not found. Please check your hook implementations.")
         raise typer.Exit(1)
-    channel.set_metadata(chat_id=chat_id, session_id=session_id)  # type: ignore[attr-defined]
+    if not isinstance(channel, _ChatChannel):
+        typer.echo("CLI channel does not support chat metadata. Please check your hook implementations.")
+        raise typer.Exit(1)
+    channel.set_metadata(chat_id=chat_id, session_id=session_id)
     if initial_prompt is not None:
-        channel.set_metadata(initial_prompt=initial_prompt)  # type: ignore[attr-defined]
+        channel.set_metadata(initial_prompt=initial_prompt)
     asyncio.run(manager.listen_and_run())
 
 

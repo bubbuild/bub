@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import warnings
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator, Generator
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import pluggy
 import typer
+import typer.core
 from loguru import logger
 
 from bub import configure
@@ -201,7 +202,7 @@ class BubFramework:
         app = typer.Typer(name="bub", help="A tiny agent runtime, composable with plugins", add_completion=False)
 
         @contextlib.contextmanager
-        def command_events() -> Iterator[None]:
+        def command_events() -> Generator[None, None, None]:
             outcome: Outcome = "failed"
             asyncio.run(self.events.emit(CommandChanged()))
             try:
@@ -365,14 +366,12 @@ class BubFramework:
                     if event.kind == "text":
                         parts.append(str(event.data.get("delta", "")))
                     elif event.kind == "error":
-                        # Turn "kind" to enum type otherwise BubError's __str__ won't work well.
-                        data = {
-                            **event.data,
-                            "kind": ErrorKind(event.data.get("kind", "unknown")),
-                        }
-                        await self._hook_runtime.notify_error(
-                            stage="run_model", error=BubError(**data), message=inbound
+                        error = BubError(
+                            kind=ErrorKind(event.data.get("kind", "unknown")),
+                            message=str(event.data.get("message", "")),
+                            details=event.data.get("details"),
                         )
+                        await self._hook_runtime.notify_error(stage="run_model", error=error, message=inbound)
             return "".join(parts)
 
     def plugin_report(self) -> dict[str, PluginStatus]:

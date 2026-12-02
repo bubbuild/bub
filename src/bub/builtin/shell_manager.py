@@ -4,7 +4,7 @@ import asyncio
 import codecs
 import contextlib
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
@@ -52,7 +52,7 @@ class ShellManager:
         self._starting: dict[asyncio.Task[ManagedShell], _ShellScope | None] = {}
 
     @contextlib.asynccontextmanager
-    async def lifespan(self) -> AsyncIterator[None]:
+    async def lifespan(self) -> AsyncGenerator[None, None]:
         """Own shells across turns and close them when this runtime exits."""
         scope = _ShellScope()
         token = self._scope.set(scope)

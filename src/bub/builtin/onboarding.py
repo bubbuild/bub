@@ -76,7 +76,8 @@ def _ask_base(default: str, *, required: bool) -> str:
 
 
 async def _discover_models(provider: str, **client_args: Any) -> list[str]:
-    async with republic.get_provider(provider, **{**client_args, "timeout": CONNECTION_TIMEOUT}) as client:
+    client_args["timeout"] = CONNECTION_TIMEOUT
+    async with republic.get_provider(provider, **client_args) as client:
         models = await client.list_models()
     return sorted({model.id.strip() for model in models if isinstance(model.id, str) and model.id.strip()})
 

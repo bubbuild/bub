@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -90,9 +90,12 @@ class BubModel:
 
     def client_kwargs(self, provider: str) -> dict[str, Any]:
         """Return Republic client options for a provider name."""
-        if callable(self.client_options):
-            return dict(self.client_options(provider))
-        return dict(self.client_options or {})
+        options = self.client_options
+        if options is None:
+            return {}
+        if isinstance(options, Mapping):
+            return dict(options)
+        return dict(options(provider))
 
     async def list_models(self, provider: str) -> list[str]:
         """List the ``provider:model`` specs ``provider`` (a custom name or a Republic type) offers."""
@@ -134,7 +137,7 @@ class BubModel:
     @asynccontextmanager
     async def open_stream(
         self, messages: list[republic.Message], *, spec: str, options: Mapping[str, Any]
-    ) -> AsyncIterator[tuple[str, republic.Stream[Any]]]:
+    ) -> AsyncGenerator[tuple[str, republic.Stream[Any]], None]:
         """Open a streaming completion, falling back to later candidates if opening fails.
 
         Fallback covers client creation and the request; errors raised while consuming the
