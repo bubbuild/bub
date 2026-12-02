@@ -6,6 +6,7 @@ import itertools
 import json
 import threading
 import uuid
+import weakref
 from collections.abc import Coroutine, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, time
@@ -175,43 +176,47 @@ class InMemoryQueryMixin:
     def read(self, tape: str) -> list[TapeEntry] | None:
         raise NotImplementedError("InMemoryQueryMixin requires a read() method to be implemented.")
 
-    def fetch_all(self, query: TapeQuery) -> Iterable[TapeEntry]:  # noqa: C901
-        entries = self.read(query.tape) or []
-        start_index = 0
-        end_index: int | None = None
+    def fetch_all(self, query: TapeQuery) -> Iterable[TapeEntry]:
+        return _apply_query(self.read(query.tape) or [], query)
 
-        if query._between_anchors is not None:
-            start_name, end_name = query._between_anchors
-            start_idx = _anchor_index(entries, start_name, default=-1, forward=False)
-            if start_idx < 0:
-                raise BubError(ErrorKind.NOT_FOUND, f"Anchor '{start_name}' was not found.")
-            end_idx = _anchor_index(entries, end_name, default=-1, forward=True, start=start_idx + 1)
-            if end_idx < 0:
-                raise BubError(ErrorKind.NOT_FOUND, f"Anchor '{end_name}' was not found.")
-            start_index = min(start_idx + 1, len(entries))
-            end_index = min(max(start_index, end_idx), len(entries))
-        elif query._after_last:
-            anchor_index = _anchor_index(entries, None, default=-1, forward=False)
-            if anchor_index < 0:
-                raise BubError(ErrorKind.NOT_FOUND, "No anchors found in tape.")
-            start_index = min(anchor_index + 1, len(entries))
-        elif query._after_anchor is not None:
-            anchor_index = _anchor_index(entries, query._after_anchor, default=-1, forward=False)
-            if anchor_index < 0:
-                raise BubError(ErrorKind.NOT_FOUND, f"Anchor '{query._after_anchor}' was not found.")
-            start_index = min(anchor_index + 1, len(entries))
 
-        sliced = entries[start_index:end_index]
-        if query._between_dates is not None:
-            bounds = _parse_datetime_range(*query._between_dates)
-            sliced = [entry for entry in sliced if _entry_in_datetime_range(entry, *bounds)]
-        if query._query:
-            sliced = [entry for entry in sliced if _entry_matches_query(entry, query._query)]
-        if query._kinds:
-            sliced = [entry for entry in sliced if entry.kind in query._kinds]
-        if query._limit is not None:
-            sliced = sliced[: query._limit]
-        return sliced
+def _apply_query(entries: Sequence[TapeEntry], query: TapeQuery) -> list[TapeEntry]:  # noqa: C901
+    """Return the entries of one tape that ``query`` selects."""
+    start_index = 0
+    end_index: int | None = None
+
+    if query._between_anchors is not None:
+        start_name, end_name = query._between_anchors
+        start_idx = _anchor_index(entries, start_name, default=-1, forward=False)
+        if start_idx < 0:
+            raise BubError(ErrorKind.NOT_FOUND, f"Anchor '{start_name}' was not found.")
+        end_idx = _anchor_index(entries, end_name, default=-1, forward=True, start=start_idx + 1)
+        if end_idx < 0:
+            raise BubError(ErrorKind.NOT_FOUND, f"Anchor '{end_name}' was not found.")
+        start_index = min(start_idx + 1, len(entries))
+        end_index = min(max(start_index, end_idx), len(entries))
+    elif query._after_last:
+        anchor_index = _anchor_index(entries, None, default=-1, forward=False)
+        if anchor_index < 0:
+            raise BubError(ErrorKind.NOT_FOUND, "No anchors found in tape.")
+        start_index = min(anchor_index + 1, len(entries))
+    elif query._after_anchor is not None:
+        anchor_index = _anchor_index(entries, query._after_anchor, default=-1, forward=False)
+        if anchor_index < 0:
+            raise BubError(ErrorKind.NOT_FOUND, f"Anchor '{query._after_anchor}' was not found.")
+        start_index = min(anchor_index + 1, len(entries))
+
+    sliced = list(entries[start_index:end_index])
+    if query._between_dates is not None:
+        bounds = _parse_datetime_range(*query._between_dates)
+        sliced = [entry for entry in sliced if _entry_in_datetime_range(entry, *bounds)]
+    if query._query:
+        sliced = [entry for entry in sliced if _entry_matches_query(entry, query._query)]
+    if query._kinds:
+        sliced = [entry for entry in sliced if entry.kind in query._kinds]
+    if query._limit is not None:
+        sliced = sliced[: query._limit]
+    return sliced
 
 
 class InMemoryTapeStore(InMemoryQueryMixin):
@@ -285,6 +290,9 @@ class UnavailableTapeStore:
 
 FORK_META_KEY = "fork_id"
 
+# Forks that write through and have not been flushed, by fork ID.
+_LIVE_FORKS: weakref.WeakValueDictionary[str, ForkTapeStore] = weakref.WeakValueDictionary()
+
 
 class ForkTapeStore:
     """An overlay on ``parent`` for one tape and its sidecar tapes.
@@ -297,7 +305,9 @@ class ForkTapeStore:
     by the next append and by :meth:`flush`. Without it, nothing reaches the parent.
 
     Copies in the parent carry the fork's ID in ``meta["fork_id"]``; the fork skips them
-    when it reads the parent, and returns its own entries instead.
+    when it reads the parent, and returns its own entries instead. It also skips the
+    copies of other forks in this process that have not been flushed yet, so a fork
+    reads another's entries only once that fork is done.
     """
 
     def __init__(
@@ -315,6 +325,13 @@ class ForkTapeStore:
         self._flushed: dict[str, int] = {}
         self._flush_failed: set[str] = set()
         self._flush_lock = asyncio.Lock()
+        if write_through:
+            _LIVE_FORKS[self._fork_id] = self
+
+    def _other_live_forks(self, tape: str) -> set[str]:
+        return {
+            fork_id for fork_id, fork in list(_LIVE_FORKS.items()) if fork is not self and tape in fork._managed_tapes
+        }
 
     async def list_tapes(self) -> list[str]:
         return await self._parent.list_tapes()
@@ -335,16 +352,11 @@ class ForkTapeStore:
         if query.tape not in self._managed_tapes:
             return await self._parent.fetch_all(query)
 
+        if (others := self._other_live_forks(query.tape)) and query.tape not in self._reset_tapes:
+            return await self._fetch_without(others, query)
+
         bounds = _parse_datetime_range(*query._between_dates) if query._between_dates is not None else None
-        parent_entries: Iterable[TapeEntry] = []
-        if query.tape not in self._reset_tapes:
-            # The parent counts this fork's copies toward a limit, so apply the limit here.
-            parent_query = replace(query, _limit=None) if self._flushed.get(query.tape) else query
-            try:
-                fetched = await self._parent.fetch_all(parent_query)
-            except Exception:
-                fetched = []
-            parent_entries = (entry for entry in fetched if entry.meta.get(FORK_META_KEY) != self._fork_id)
+        parent_entries = await self._fetch_parent(query)
         this_entries: list[TapeEntry] = []
         for entry in self._store.read(query.tape) or []:
             if entry.kind == "anchor":  # noqa: SIM102
@@ -361,6 +373,32 @@ class ForkTapeStore:
             this_entries.append(entry)
         entries = itertools.chain(parent_entries, this_entries)
         return itertools.islice(entries, query._limit) if query._limit is not None else entries
+
+    async def _fetch_parent(self, query: TapeQuery[AsyncTapeStore]) -> Iterable[TapeEntry]:
+        """Answer ``query`` from the parent, without this fork's copies."""
+        if query.tape in self._reset_tapes:
+            return []
+        # The parent counts this fork's copies toward a limit, so the caller applies the limit.
+        parent_query = replace(query, _limit=None) if self._flushed.get(query.tape) else query
+        try:
+            fetched = await self._parent.fetch_all(parent_query)
+        except Exception:
+            return []
+        return (entry for entry in fetched if entry.meta.get(FORK_META_KEY) != self._fork_id)
+
+    async def _fetch_without(self, others: set[str], query: TapeQuery[AsyncTapeStore]) -> Iterable[TapeEntry]:
+        """Answer ``query`` over the tape without the entries of the ``others`` forks.
+
+        The parent cannot apply the query: its anchors and limits would count those entries.
+        """
+        try:
+            fetched = await self._parent.fetch_all(TapeQuery(tape=query.tape, store=query.store))
+        except Exception:
+            fetched = []
+        hidden = {*others, self._fork_id}
+        visible = [entry for entry in fetched if entry.meta.get(FORK_META_KEY) not in hidden]
+        local = [e for e in self._store.read(query.tape) or [] if e.meta.get(FORK_META_KEY) not in others]
+        return _apply_query([*visible, *local], query)
 
     @staticmethod
     def _redact_prompt(prompt: list[dict]) -> Any:
@@ -420,12 +458,18 @@ class ForkTapeStore:
             self._flush_failed.discard(tape)
 
     async def flush(self) -> None:
-        """Retry the copies that failed to write. A main tape failure is raised.
+        """Retry the copies that failed to write, and let other forks read this fork's entries.
 
-        Does nothing without ``write_through``.
+        A main tape failure is raised. Does nothing without ``write_through``.
         """
         if not self._write_through:
             return
+        try:
+            await self._flush_pending()
+        finally:
+            _LIVE_FORKS.pop(self._fork_id, None)
+
+    async def _flush_pending(self) -> None:
         total = 0
         for sidecar in self._sidecars:
             try:

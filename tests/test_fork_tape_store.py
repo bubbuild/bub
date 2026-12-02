@@ -187,3 +187,32 @@ async def test_write_through_fork_flush_raises_when_main_tape_still_fails() -> N
 
     with pytest.raises(OSError, match="disk full"):
         await store.flush()
+
+
+@pytest.mark.asyncio
+async def test_fork_reads_another_forks_entries_only_after_that_fork_is_flushed() -> None:
+    parent = AsyncTapeStoreAdapter(InMemoryTapeStore())
+    first = ForkTapeStore(parent, "test-tape", write_through=True)
+    second = ForkTapeStore(parent, "test-tape", write_through=True)
+    await first.append("test-tape", TapeEntry.event(name="first"))
+    await second.append("test-tape", TapeEntry.event(name="second"))
+    query = TapeQuery(tape="test-tape", store=second)
+
+    assert _names(list(await second.fetch_all(query))) == ["second"]
+
+    await first.flush()
+
+    assert _names(list(await second.fetch_all(query))) == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_fork_keeps_its_context_when_an_unflushed_fork_adds_an_anchor() -> None:
+    root = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), TapeContext()).scoped("test-tape")
+    await root.handoff(name="first")
+    await root.append_event("before", {})
+
+    async with root.fork_tape() as other, root.fork_tape() as fork:
+        await other.handoff(name="second")
+        await fork.append_event("inside", {})
+
+        assert _names(await fork.search(fork.query().last_anchor())) == ["handoff", "before", "inside"]

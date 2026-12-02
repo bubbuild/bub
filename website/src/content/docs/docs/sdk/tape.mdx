@@ -296,6 +296,6 @@ Tape forks manage conversation history only and **do not roll back external side
 
 ## Same-session concurrency and locking {#concurrency}
 
-If two concurrent requests call `agent.run()` with the same Tape name, each writes its entries to the main Tape as it goes, so their records interleave there, and each sees what the other has already written. `core.Agent` does not queue same-session requests automatically.
+If two concurrent requests call `agent.run()` with the same Tape name, each writes its entries to the main Tape as it goes, so their records interleave there. A Run does not read the entries of another Run in the same process until that Run's stream closes; the default context then keeps each tool result next to its call. `core.Agent` does not queue same-session requests automatically.
 
 In a web service where requests in the same session depend on prior turns, **serialize requests per `session_id` with a lock**. `FileTapeStore` includes only a per-file thread lock within one process; see the [FastAPI capstone](/docs/sdk/web-service/#concurrency) for an in-process session lock example.
