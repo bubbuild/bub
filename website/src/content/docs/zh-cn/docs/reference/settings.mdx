@@ -156,7 +156,9 @@ class AgentSettings(Settings):
 
 <a id="completion-args"></a>
 
-`completion_args` 常用字段（单次调用传入的 `options` 会覆盖同名项）：
+每次尝试调用模型时，[提供商专属参数](#custom-providers)会覆盖全局 `completion_args`，而本轮显式传入的参数优先于两者。`extra_body` 等嵌套映射会逐层合并，同名项以后者为准。
+
+`completion_args` 常用字段：
 
 | 键名 | 说明 |
 | --- | --- |
@@ -190,6 +192,7 @@ providers:
 | `api_base` | 否 | 服务 URL；省略时回退读取 `api_base` 映射或 `BUB_<NAME>_API_BASE` |
 | `api_key` | 否 | API Key；省略时回退读取 `api_key` 映射或 `BUB_<NAME>_API_KEY` |
 | `headers` | 否 | 仅发送给此名称对应的提供商。覆盖 `client_args.headers` 中的同名请求头和默认的 `User-Agent`，匹配时不区分大小写。 |
+| `completion_args` | 否 | 仅用于此名称对应的提供商的[生成参数](#completion-args)，不适用于其他别名或使用其他提供商的备用模型。 |
 
 为 `openrouter:` 前缀设置 [OpenRouter 应用归因](https://openrouter.ai/docs/app-attribution)：
 
@@ -200,6 +203,18 @@ providers:
     headers:
       HTTP-Referer: https://example.com
       X-OpenRouter-Title: Example App
+```
+
+仅对带有 `proxy:` 前缀的模型发送此端点专用的 `service_tier`：
+
+```yaml
+providers:
+  proxy:
+    type: openai
+    api_base: https://llm-proxy.example.com/v1
+    completion_args:
+      extra_body:
+        service_tier: ultrafast
 ```
 
 ## ChannelSettings {#channel-settings}

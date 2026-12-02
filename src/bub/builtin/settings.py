@@ -38,6 +38,7 @@ class CustomProvider(BaseModel):
     api_key: str | None = None
     api_base: str | None = None
     headers: dict[str, str] = Field(default_factory=dict)
+    completion_args: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("type")
     @classmethod
@@ -46,6 +47,11 @@ class CustomProvider(BaseModel):
         if provider not in republic.all_providers():
             raise ValueError(f"Unknown Republic provider type: {value!r}")
         return provider
+
+    @field_validator("completion_args", mode="before")
+    @classmethod
+    def default_dict_args(cls, value: Any) -> Any:
+        return {} if value is None else value
 
 
 class ProviderSpecificEnvSource(PydanticBaseSettingsSource):
@@ -126,17 +132,16 @@ class AgentSettings(Settings):
         """Build the Republic model for ``model`` (the configured model by default).
 
         Fallback models apply only to the configured model. ``reasoning_effort``
-        overrides the one in ``completion_args``.
+        overrides the global and provider-scoped ``completion_args`` defaults.
         """
-        options = dict(self.completion_args)
-        if reasoning_effort is not None:
-            options["reasoning_effort"] = reasoning_effort
+        overrides = {"reasoning_effort": reasoning_effort} if reasoning_effort is not None else {}
         return BubModel(
             model or self.model,
             fallbacks=(self.fallback_models or []) if (model or self.model) == self.model else (),
             providers={name: provider.type for name, provider in self.providers.items()},
             client_options=self.model_client_kwargs,
-            options=options,
+            options=self.completion_args | overrides,
+            provider_options={name: provider.completion_args | overrides for name, provider in self.providers.items()},
             max_tokens=self.max_tokens,
             timeout=self.model_timeout_seconds,
         )

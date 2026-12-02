@@ -10,6 +10,7 @@ from typing import Any
 
 import republic
 from loguru import logger
+from republic.formats import deep_merge
 
 from bub.tracing import current_span, event
 
@@ -38,7 +39,8 @@ class BubModel:
         providers: Custom provider names mapped to the registered Republic provider type they speak.
         client_options: Options for ``republic.get_model``, or a function of the provider name
             (the custom name when one is used) returning them.
-        options: Generation options (``republic.ChatOptions``) sent with every call.
+        options: Default generation options (``republic.ChatOptions``) for every call.
+        provider_options: Generation option overrides keyed by custom provider name.
         max_tokens: Default output token limit, unless a call sets one.
         timeout: Seconds allowed for one complete call, streaming included.
     """
@@ -51,6 +53,7 @@ class BubModel:
         providers: Mapping[str, str] | None = None,
         client_options: ClientOptions | None = None,
         options: Mapping[str, Any] | None = None,
+        provider_options: Mapping[str, Mapping[str, Any]] | None = None,
         max_tokens: int | None = None,
         timeout: float | None = None,
     ) -> None:
@@ -59,6 +62,7 @@ class BubModel:
         self.providers = dict(providers or {})
         self.client_options = client_options
         self.options = dict(options or {})
+        self._provider_options = dict(provider_options or {})
         self.max_tokens = max_tokens
         self.timeout = timeout
 
@@ -124,9 +128,12 @@ class BubModel:
                 models.extend(result)
         return list(dict.fromkeys(models))
 
-    def chat_options(self, provider: str, options: Mapping[str, Any]) -> dict[str, Any]:
-        """Merge this model's generation options with a call's for ``provider``."""
-        merged = {**self.options, **options}
+    def chat_options(
+        self, provider: str, options: Mapping[str, Any], *, provider_name: str | None = None
+    ) -> dict[str, Any]:
+        """Merge global, named provider, and call options, in that order."""
+        scoped = self._provider_options.get(provider_name, {}) if provider_name is not None else {}
+        merged = deep_merge(deep_merge(self.options, scoped), options)
         merged.setdefault("cache_retention", "short")
         max_tokens = options.get("max_tokens", self.max_tokens)
         merged.pop("max_tokens", None)
@@ -162,7 +169,10 @@ class BubModel:
                                 "gen_ai.request.model": candidate.model_id,
                             })
                         stream = await stack.enter_async_context(
-                            chat_model.stream(messages, **self.chat_options(candidate.provider, options))
+                            chat_model.stream(
+                                messages,
+                                **self.chat_options(candidate.provider, options, provider_name=candidate.provider_name),
+                            )
                         )
                     except Exception as exc:
                         event("bub.model.attempt_failed", model=candidate.name, error=type(exc).__name__)
