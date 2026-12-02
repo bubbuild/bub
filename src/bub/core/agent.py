@@ -905,19 +905,11 @@ def _tool_invocation(
     try:
         arguments = _decode_arguments(tool_call, truncated)
     except BubError as exc:
-        error = exc
-
-        def raise_invalid_arguments(**_: Any) -> None:
-            raise error
-
-        return Tool(name=tool_name, handler=raise_invalid_arguments), {}, False
+        return Tool.failing(tool_name, exc), {}, False
     tool_obj = tool_map.get(tool_name)
     if tool_obj is None:
-
-        def raise_unknown_tool(**_: Any) -> None:
-            raise BubError(ErrorKind.TOOL, f"Unknown tool name: {tool_name}.")
-
-        return Tool(name=tool_name, handler=raise_unknown_tool), arguments, True
+        unknown = BubError(ErrorKind.TOOL, f"Unknown tool name: {tool_name}.")
+        return Tool.failing(tool_name, unknown), arguments, True
     return tool_obj, arguments, True
 
 

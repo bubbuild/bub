@@ -225,6 +225,19 @@ class Tool:
         return {"name": self.name, "description": self.description, "parameters": self.parameters}
 
     @classmethod
+    def failing(cls, name: str, error: BubError) -> Tool:
+        """Return a placeholder tool named ``name`` whose every call fails with ``error``.
+
+        It stands in for a call that cannot run, so the call still flows through
+        ``ToolExecutor`` and ``error`` becomes its result.
+        """
+
+        def fail(**_: Any) -> None:
+            raise error
+
+        return cls(name=name, handler=fail)
+
+    @classmethod
     def from_callable(
         cls,
         func: Callable[..., Any],

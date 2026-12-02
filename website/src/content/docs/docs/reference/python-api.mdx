@@ -238,6 +238,9 @@ class Tool:
     def to_schema(self) -> dict[str, Any]: ...
 
     @classmethod
+    def failing(cls, name: str, error: BubError) -> Tool: ...
+
+    @classmethod
     def from_callable(
         cls,
         func: Callable[..., Any],
