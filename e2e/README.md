@@ -48,7 +48,7 @@ DEEPSEEK_API_KEY=... uv run --project e2e bub-e2e run \
   --chaos-seed 202649
 
 # Allocation profiling for a single case
-DEEPSEEK_API_KEY=... uv run --project e2e bub-e2e run --case kumo-controlenv --profile memray
+DEEPSEEK_API_KEY=... uv run --project e2e bub-e2e run --case labbench-figqa --profile memray
 
 # Offline report re-aggregation (requires run.json)
 uv run --project e2e bub-e2e report --output-dir .bub-e2e/run-<timestamp>

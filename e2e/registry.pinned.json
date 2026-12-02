@@ -52,19 +52,6 @@
     ]
   },
   {
-    "name": "kumo",
-    "version": "parity",
-    "description": "KUMO parity subset (seeds 0/1; 212 tasks).",
-    "tasks": [
-      {
-        "name": "controlenv-t4-a6-v1-s0",
-        "git_url": "https://github.com/laude-institute/harbor-datasets.git",
-        "git_commit_id": "eff0de1ca438bcf6e958fbd6e5f87b00814c8118",
-        "path": "datasets/kumo/controlenv-t4-a6-v1-s0"
-      }
-    ]
-  },
-  {
     "name": "satbench",
     "version": "1.0",
     "description": "SATBench is a benchmark for evaluating the logical reasoning capabilities of LLMs through logical puzzles derived from Boolean satisfiability (SAT) problems.",
