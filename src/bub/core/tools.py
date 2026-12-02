@@ -4,7 +4,7 @@ import asyncio
 import inspect
 import json
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal, get_args, get_type_hints, overload
@@ -170,7 +170,7 @@ def _validate_without_context(func: Callable[..., Any], signature: inspect.Signa
     validate_target.__annotations__ = dict(getattr(func, "__annotations__", {}))
     validate_target.__annotations__.pop("context", None)
     validate_target.__annotations__.pop("return", None)
-    validate_target.__signature__ = _signature_without_context(signature).replace(  # type: ignore[attr-defined]
+    vars(validate_target)["__signature__"] = _signature_without_context(signature).replace(
         return_annotation=inspect.Signature.empty
     )
     return validate_call(validate_target)
@@ -576,7 +576,7 @@ _collected: dict[str, Tool] | None = None
 
 
 @contextmanager
-def collect_tools() -> Iterator[dict[str, Tool]]:
+def collect_tools() -> Generator[dict[str, Tool], None, None]:
     """Collect the tools that ``@tool`` creates inside the block, by name.
 
     Outside such a block ``@tool`` has no side effect. Bub collects the tools of each

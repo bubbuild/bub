@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated
@@ -68,7 +68,7 @@ def login_github_copilot() -> None:
 
 
 @contextmanager
-def _login_result() -> Iterator[None]:
+def _login_result() -> Generator[None, None, None]:
     try:
         yield
     except AuthenticationError as exc:

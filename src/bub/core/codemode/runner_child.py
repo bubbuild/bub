@@ -464,7 +464,10 @@ class _Channel:
         if not self._first.done():
             self._first.set_result(message)
             return
-        future = self._pending.pop(message.get("id"), None)  # type: ignore[arg-type]
+        call_id = message.get("id")
+        if not isinstance(call_id, int):
+            return
+        future = self._pending.pop(call_id, None)
         if future is None or future.done():
             return
         if message.get("type") == "result":

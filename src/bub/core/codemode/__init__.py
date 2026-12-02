@@ -22,7 +22,7 @@ import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import republic
 
@@ -102,9 +102,13 @@ class CodeMode:
         media_tools: bool = True,
         name: str = RUN_CODE_TOOL_NAME,
     ) -> None:
-        self._tools = tools if callable(tools) else list(tools)
+        self._tools: list[Tool] | Callable[[TurnState], Iterable[Tool] | None] = (
+            cast("Callable[[TurnState], Iterable[Tool] | None]", tools) if callable(tools) else list(tools)
+        )
         self._environment = LocalEnvironment() if environment is None else environment
-        self.resolve_model = models if callable(models) else default_model_resolver(models)
+        self.resolve_model: ModelResolver = (
+            default_model_resolver(models) if models is None or isinstance(models, str) else models
+        )
         self.stub_dir = stub_dir
         self.media_tools = media_tools
         self.run_code: Tool = Tool.from_callable(
@@ -114,7 +118,7 @@ class CodeMode:
 
     def code_tools(self, state: TurnState) -> list[Tool] | None:
         """Return the model-safe tools callable from code in this run, or None when code mode is off."""
-        tools = self._tools(state) if callable(self._tools) else self._tools
+        tools: Iterable[Tool] | None = self._tools if isinstance(self._tools, list) else self._tools(state)
         if tools is None:
             return None
         result = model_tools(tools)
@@ -125,7 +129,7 @@ class CodeMode:
 
     def environment(self, state: TurnState) -> Environment:
         """Return the environment the code runs in for this run."""
-        return self._environment(state) if callable(self._environment) else self._environment
+        return self._environment if isinstance(self._environment, Environment) else self._environment(state)
 
     def prompt(self, context: PromptContext) -> str | None:
         """System prompt section describing the code-callable tools; add it to the agent's system prompt."""
@@ -133,8 +137,8 @@ class CodeMode:
         if (tools := self.code_tools(state)) is None:
             return None
         stub = render_tool_stub(tools)
-        if self.stub_dir is not None:
-            directory = self.stub_dir(state) if callable(self.stub_dir) else self.stub_dir
+        if (stub_dir := self.stub_dir) is not None:
+            directory = stub_dir if isinstance(stub_dir, Path) else stub_dir(state)
             return render_code_mode_prompt(write_stub(stub, directory), tool_name=self.run_code.name)
         return render_code_mode_prompt(stub, tool_name=self.run_code.name)
 

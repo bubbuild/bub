@@ -801,6 +801,17 @@ def test_chat_accepts_optional_initial_prompt(initial_prompt: str | None, monkey
     assert observed == expected
 
 
+def test_chat_rejects_cli_channel_without_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bub.channels.manager import ChannelManager
+
+    monkeypatch.setattr(ChannelManager, "get_channel", lambda self, name: object())
+
+    result = CliRunner().invoke(_create_app(), ["chat"])
+
+    assert result.exit_code == 1
+    assert "CLI channel does not support chat metadata" in result.output
+
+
 def test_onboard_selected_plugin_preserves_other_config_and_skips_gateway(tmp_path: Path, monkeypatch) -> None:
     config_file = tmp_path / "config.yml"
     original = {

@@ -6,7 +6,7 @@ import asyncio
 import importlib
 import json
 import os
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
@@ -103,6 +103,7 @@ class Span:
 
     def __init__(self, name: str, attributes: Mapping[str, Any] | None = None) -> None:
         self._operation = str((attributes or {}).get("gen_ai.operation.name", ""))
+        self._span: otel.Span | None
         if otel is not None:
             self._span = otel.get_tracer("bub").start_span(
                 name,
@@ -126,7 +127,7 @@ class Span:
         return self._span is not None and self._span.is_recording()
 
     def set(self, **attributes: Any) -> None:
-        if not self.recording:
+        if (span := self._span) is None or not span.is_recording():
             return
         for key, alias in _OPENINFERENCE_ATTRIBUTES.items():
             if (value := attributes.get(key)) is not None:
@@ -139,7 +140,7 @@ class Span:
                     attributes[alias] = value
         for key, value in attributes.items():
             if value is not None:
-                self._span.set_attribute(
+                span.set_attribute(
                     key,
                     value
                     if isinstance(value, str | bool | int | float)
@@ -152,8 +153,8 @@ class Span:
                 )
 
     def rename(self, name: str) -> None:
-        if self.recording:
-            self._span.update_name(name)
+        if (span := self._span) is not None and span.is_recording():
+            span.update_name(name)
 
     def messages(self, key: str, messages: Sequence[Mapping[str, Any] | republic.Message]) -> None:
         if self.recording:
@@ -169,8 +170,8 @@ class Span:
                 self.set(**_openinference_messages(direction, normalized))
 
     def event(self, name: str, attributes: Mapping[str, Any]) -> None:
-        if self.recording:
-            self._span.add_event(
+        if (span := self._span) is not None and span.is_recording():
+            span.add_event(
                 name,
                 {
                     k: v if isinstance(v, str | bool | int | float) else _json(v)
@@ -180,13 +181,13 @@ class Span:
             )
 
     def fail(self, error: BaseException) -> None:
-        if not self.recording:
+        if (span := self._span) is None or not span.is_recording():
             return
         if isinstance(error, asyncio.CancelledError | GeneratorExit):
             self.set(**{"bub.cancelled": True})
         else:
-            self._span.record_exception(error)
-            self._span.set_status(otel.Status(otel.StatusCode.ERROR, str(error)))
+            span.record_exception(error)
+            span.set_status(otel.Status(otel.StatusCode.ERROR, str(error)))
             self.set(**{"error.type": type(error).__name__})
 
     def end(self) -> None:
@@ -196,7 +197,7 @@ class Span:
                 self._span.end()
 
     @contextmanager
-    def activate(self) -> Iterator[None]:
+    def activate(self) -> Generator[None, None, None]:
         token = _CURRENT.set(self)
         try:
             if self._span is None:

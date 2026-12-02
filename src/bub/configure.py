@@ -13,6 +13,7 @@ DEFAULT_HOME = Path.home() / ".bub"
 
 CONFIG_MAP: dict[str, list[type[BaseSettings]]] = {}
 ROOT = ""
+_CONFIG_NAME_ATTR = "__config_name__"
 MISSING = object()
 
 _global_config: dict[str, list[BaseSettings]] = {}
@@ -37,7 +38,7 @@ def config[C: type[BaseSettings]](name: str = ROOT) -> Callable[[C], C]:
     """Decorator to register a config class for a plugin."""
 
     def decorator(cls: C) -> C:
-        cls.__config_name__ = name  # type: ignore[attr-defined]
+        setattr(cls, _CONFIG_NAME_ATTR, name)
         if name not in CONFIG_MAP:
             CONFIG_MAP[name] = []
         CONFIG_MAP[name].append(cls)
@@ -116,7 +117,7 @@ def save(config_file: Path, config_data: dict[str, Any]) -> None:
 
 def ensure_config[C: BaseSettings](config_cls: type[C]) -> C:
     """No-op function to ensure a config class is registered and can be imported."""
-    section = getattr(config_cls, "__config_name__", ROOT)
+    section = getattr(config_cls, _CONFIG_NAME_ATTR, ROOT)
     if section not in CONFIG_MAP:
         raise ValueError(f"No config registered for section '{section}'")
 

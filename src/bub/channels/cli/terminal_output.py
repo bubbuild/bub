@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from typing import TextIO, cast
 
@@ -40,7 +40,7 @@ class _SynchronizedTextIO:
         self._target.flush()
 
     @contextmanager
-    def synchronized_update(self) -> Iterator[None]:
+    def synchronized_update(self) -> Generator[None, None, None]:
         if self._depth == 0:
             self._target.write(_BEGIN_SYNCHRONIZED_UPDATE)
             self._target.flush()
@@ -58,7 +58,7 @@ class SynchronizedVt100Output(Vt100_Output):
     """VT100 output that presents each rendered frame atomically."""
 
     @contextmanager
-    def synchronized_update(self) -> Iterator[None]:
+    def synchronized_update(self) -> Generator[None, None, None]:
         self.flush()
         output = cast(_SynchronizedTextIO, self.stdout)
         with output.synchronized_update():
@@ -82,7 +82,7 @@ def create_synchronized_output(stdout: TextIO | None = None) -> Output | None:
 
 
 @contextmanager
-def direct_terminal_stdio() -> Iterator[None]:
+def direct_terminal_stdio() -> Generator[None, None, None]:
     """Bypass prompt_toolkit's deferred stdout proxy for an active terminal callback."""
     with redirect_stdout(_original_stream(sys.stdout)), redirect_stderr(_original_stream(sys.stderr)):
         yield
@@ -114,7 +114,7 @@ async def restore_synchronized_prompt() -> None:
 
 
 @contextmanager
-def synchronized_prompt_output() -> Iterator[None]:
+def synchronized_prompt_output() -> Generator[None, None, None]:
     app = get_app_or_none()
     output = app.output if app is not None else None
     if isinstance(output, SynchronizedVt100Output):

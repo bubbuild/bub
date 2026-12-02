@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncGenerator, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from typing import Any, Protocol
 
@@ -65,7 +65,7 @@ class ChatModelClient:
     @asynccontextmanager
     async def open_stream(
         self, messages: list[republic.Message], *, spec: str, options: Mapping[str, Any]
-    ) -> AsyncIterator[tuple[str, republic.Stream[Any]]]:
+    ) -> AsyncGenerator[tuple[str, republic.Stream[Any]], None]:
         provider, _, name = spec.partition(":")
         if spec == self.spec:
             async with self.model.stream(messages, **options) as stream:

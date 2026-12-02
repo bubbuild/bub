@@ -28,7 +28,7 @@ Packaging: `pip install bub` installs only the kernel's dependencies (republic, 
 - `uv run bub run "hello"`: run one inbound message through the full framework pipeline.
 - `uv run bub hooks`: inspect discovered hook bindings.
 - `uv run ruff check .`: run Ruff directly when you only want lint feedback.
-- `uv run mypy src`: run mypy directly against `src/`.
+- `uv run ty check`: type-check `src/` (excluding bundled skill scripts).
 - `uv run pytest -q`: run the main test suite without doctests.
 - `make test`: run pytest with doctests enabled.
 - `make check`: lock validation, `prek`, and typing.
@@ -55,7 +55,7 @@ Packaging: `pip install bub` installs only the kernel's dependencies (republic, 
 - For PRs, include:
   - what changed and why
   - impacted modules or commands
-  - verification performed (`ruff`, `mypy`, `pytest`, docs build if relevant)
+  - verification performed (`ruff`, `ty`, `pytest`, docs build if relevant)
   - docs updates when CLI behavior, commands, or architecture changed
 
 ## Security & Configuration Tips
