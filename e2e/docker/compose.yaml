@@ -1,0 +1,10 @@
+services:
+  main:
+    volumes:
+      # The bundle is shared across concurrent containers, including on SELinux hosts.
+      - "${BUB_E2E_BUNDLE_DIR}:/opt/bub-e2e:ro,z"
+    # Both Docker and Podman support the host-gateway token.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    cap_add:
+      - SYS_PTRACE

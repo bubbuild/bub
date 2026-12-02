@@ -1,6 +1,7 @@
 .DEFAULT_GOAL := help
 
 .PHONY: help install check vulture test clean-build build publish build-and-publish docs-test docs docs-preview
+.PHONY: e2e-test e2e-oracle e2e-run
 
 help: ## Show available targets
 	@awk 'BEGIN {FS = ":.*## "}; /^[a-zA-Z0-9_-]+:.*## / {printf "%-20s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -28,6 +29,15 @@ vulture: ## Run the optional unused-code check
 test: ## Run pytest with doctests enabled
 	@echo "==> Running pytest with doctests"
 	uv run python -m pytest --doctest-modules
+
+e2e-test: ## Run the Harbor E2E harness tests
+	uv run --project e2e pytest e2e/tests -q
+
+e2e-oracle: ## Verify Harbor cases with the oracle
+	uv run --project e2e bub-e2e oracle $(if $(OUTPUT_DIR),--output-dir $(OUTPUT_DIR),)
+
+e2e-run: ## Run the Harbor E2E suite (SUITE=smoke by default)
+	uv run --project e2e bub-e2e run --suite $(or $(SUITE),smoke) $(if $(OUTPUT_DIR),--output-dir $(OUTPUT_DIR),)
 
 clean-build: ## Remove local build artifacts
 	@echo "==> Removing dist/"
