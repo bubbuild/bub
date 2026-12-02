@@ -317,22 +317,23 @@ async def test_empty_arguments_at_the_token_limit_do_not_run_the_tool(provider_s
 
 
 @pytest.mark.asyncio
-async def test_invalid_tool_arguments_reach_no_tool_call_handler(provider_service: ProviderService) -> None:
+async def test_arguments_that_fail_to_decode_without_a_json_error_come_back_to_the_model(
+    provider_service: ProviderService,
+) -> None:
     # 5000 digits pass the JSON grammar but exceed Python's integer conversion limit.
     arguments = '{"count": ' + "9" * 5000 + "}"
     provider_service.reply(
         sse(tool_events([{"index": 0, "id": "call-1", "function": {"name": "inspect", "arguments": arguments}}]))
     )
     provider_service.reply(sse(chat_events("recovered")))
-    started = []
     async with provider_service.client() as client:
         model = republic.get_model("openai:test", http_client=client, api_format="chat", api_key="test")
         agent = Agent(tools=[Tool(name="inspect", handler=lambda count: count)])
-        agent.events.on(ToolCallStarted, started.append)
-        async with agent.run(["Inspect."], model=model, tape="unasked") as stream:
+        async with agent.run(["Inspect."], model=model, tape="digits") as stream:
             events = [event async for event in stream]
 
-    assert not started
+    [result] = next(event.data["tool_results"] for event in events if event.kind == "tool_result")
+    assert result.kind == ErrorKind.INVALID_INPUT
     assert events[-1].data == {"ok": True, "text": "recovered"}
 
 
@@ -375,10 +376,9 @@ async def test_step_failing_after_the_model_answered_is_recorded_without_inventi
     assert [call["arguments"] for call in entries["tool_call"]["calls"]] == ["{}", "{}", "{}"]
     # The call that succeeded is not recorded as failed with the other call's error.
     ran, broke, invalid = entries["tool_result"]["results"]
-    assert ran == broke
+    assert ran == broke == invalid
     assert ran["message"].startswith("The outcome of this call is unknown")
     assert "handler broke" in ran["message"]
-    assert "Call it again with a JSON object" in invalid["message"]
     assert entries["error"] == {"kind": "unknown", "message": "handler broke"}
     [run] = [entry.payload["data"] for entry in store.read("failed") or [] if entry.payload.get("name") == "run"]
     assert run["status"] == "error"
