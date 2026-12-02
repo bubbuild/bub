@@ -1,19 +1,50 @@
 ---
 import Icon from '@/components/ui/Icon.astro';
+import { getLangFromUrl } from '@/i18n/utils';
+
+const locale = getLangFromUrl(Astro.url);
+const labels =
+  locale === 'zh-cn'
+    ? {
+        auto: '主题：自动（点击切换浅色）',
+        light: '主题：浅色（点击切换深色）',
+        dark: '主题：深色（点击切换自动）',
+      }
+    : {
+        auto: 'Theme: Auto (click for Light)',
+        light: 'Theme: Light (click for Dark)',
+        dark: 'Theme: Dark (click for Auto)',
+      };
 ---
 
 <button
-  class="theme-toggle inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-border text-foreground transition-colors hover:bg-secondary"
+  class="theme-toggle inline-flex h-9 w-9 cursor-pointer items-center justify-center border border-border bg-transparent p-0 text-foreground transition-colors hover:bg-secondary"
   type="button"
-  aria-label="Toggle color theme"
+  aria-label={labels.auto}
+  title={labels.auto}
   data-theme-toggle
+  data-label-auto={labels.auto}
+  data-label-light={labels.light}
+  data-label-dark={labels.dark}
 >
-  <Icon name="moon" size={16} class="dark:hidden" aria-hidden="true" />
-  <Icon name="sun" size={16} class="hidden dark:block" aria-hidden="true" />
+  <Icon name="monitor" size={16} class="theme-icon theme-icon-auto" aria-hidden="true" />
+  <Icon name="sun" size={16} class="theme-icon theme-icon-light" aria-hidden="true" />
+  <Icon name="moon" size={16} class="theme-icon theme-icon-dark" aria-hidden="true" />
 </button>
 
 <style is:global>
-  /* Scoped to .theme-transitioning so Starlight page-navigation transitions are unaffected */
+  [data-theme-toggle] .theme-icon {
+    display: none;
+  }
+
+  :root:not([data-theme-pref]) [data-theme-toggle] .theme-icon-auto,
+  :root[data-theme-pref='auto'] [data-theme-toggle] .theme-icon-auto,
+  :root[data-theme-pref='light'] [data-theme-toggle] .theme-icon-light,
+  :root[data-theme-pref='dark'] [data-theme-toggle] .theme-icon-dark {
+    display: block;
+  }
+
+  /* Scoped to .theme-transitioning so page-navigation transitions are unaffected */
   .theme-transitioning::view-transition-old(root),
   .theme-transitioning::view-transition-new(root) {
     animation: none;
@@ -31,33 +62,81 @@ import Icon from '@/components/ui/Icon.astro';
 </style>
 
 <script>
+  type ThemePref = 'auto' | 'light' | 'dark';
+  type ResolvedTheme = 'light' | 'dark';
   type ThemeToggleWindow = Window & {
-    __bubThemeTogglePageLoadBound?: boolean;
+    __bubThemeToggleBound?: boolean;
   };
 
-  function initThemeToggle() {
+  const STORAGE_KEY = 'starlight-theme';
+  const CYCLE: readonly ThemePref[] = ['auto', 'light', 'dark'];
+  const systemLightQuery = window.matchMedia('(prefers-color-scheme: light)');
+
+  function parsePref(value: string | null | undefined): ThemePref {
+    return value === 'light' || value === 'dark' ? value : 'auto';
+  }
+
+  function loadPref(): ThemePref {
+    try {
+      return parsePref(localStorage.getItem(STORAGE_KEY));
+    } catch {
+      return 'auto';
+    }
+  }
+
+  function savePref(pref: ThemePref): void {
+    try {
+      localStorage.setItem(STORAGE_KEY, pref === 'auto' ? '' : pref);
+    } catch {
+      // Storage can be unavailable in privacy-restricted browser contexts.
+    }
+  }
+
+  function getSystemTheme(): ResolvedTheme {
+    return systemLightQuery.matches ? 'light' : 'dark';
+  }
+
+  function resolveTheme(pref: ThemePref): ResolvedTheme {
+    return pref === 'auto' ? getSystemTheme() : pref;
+  }
+
+  function syncToggleButtons(pref: ThemePref): void {
     document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]').forEach((btn) => {
-      if (btn.hasAttribute('data-initialized')) return;
-      btn.setAttribute('data-initialized', '');
-      btn.addEventListener('click', () => toggleTheme(btn));
+      const label =
+        pref === 'light'
+          ? btn.dataset.labelLight
+          : pref === 'dark'
+            ? btn.dataset.labelDark
+            : btn.dataset.labelAuto;
+      if (label) {
+        btn.setAttribute('aria-label', label);
+        btn.title = label;
+      }
     });
   }
 
-  function applyTheme(dark: boolean) {
-    document.documentElement.classList.toggle('dark', dark);
-    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  function applyTheme(pref: ThemePref): void {
+    const resolved = resolveTheme(pref);
+    document.documentElement.dataset.themePref = pref;
+    document.documentElement.dataset.theme = resolved;
+    syncToggleButtons(pref);
   }
 
-  function toggleTheme(btn: HTMLButtonElement) {
-    const willBeDark = !document.documentElement.classList.contains('dark');
+  function cycleTheme(btn: HTMLButtonElement): void {
+    const currentPref = loadPref();
+    const currentResolved = resolveTheme(currentPref);
+    const nextPref = CYCLE[(CYCLE.indexOf(currentPref) + 1) % CYCLE.length] ?? 'auto';
+    const nextResolved = resolveTheme(nextPref);
 
-    // Instant switch: reduced motion or no View Transition API support
+    savePref(nextPref);
+
+    // Skip view transition when the rendered palette does not change, motion is reduced, or unsupported.
     if (
+      currentResolved === nextResolved ||
       window.matchMedia('(prefers-reduced-motion: reduce)').matches ||
       !document.startViewTransition
     ) {
-      applyTheme(willBeDark);
-      localStorage.setItem('starlight-theme', willBeDark ? 'dark' : 'light');
+      applyTheme(nextPref);
       return;
     }
 
@@ -72,9 +151,8 @@ import Icon from '@/components/ui/Icon.astro';
     document.documentElement.classList.add('theme-transitioning');
 
     const transition = document.startViewTransition(() => {
-      applyTheme(willBeDark);
+      applyTheme(nextPref);
     });
-    localStorage.setItem('starlight-theme', willBeDark ? 'dark' : 'light');
 
     // GPU-composited clip-path circle reveal — no canvas, no per-frame CPU work
     transition.ready.then(() => {
@@ -96,11 +174,23 @@ import Icon from '@/components/ui/Icon.astro';
     });
   }
 
+  function initThemeToggle(): void {
+    applyTheme(loadPref());
+    document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]').forEach((btn) => {
+      if (btn.hasAttribute('data-initialized')) return;
+      btn.setAttribute('data-initialized', '');
+      btn.addEventListener('click', () => cycleTheme(btn));
+    });
+  }
+
   const themeToggleWindow = window as ThemeToggleWindow;
 
   initThemeToggle();
-  if (!themeToggleWindow.__bubThemeTogglePageLoadBound) {
+  if (!themeToggleWindow.__bubThemeToggleBound) {
+    systemLightQuery.addEventListener('change', () => {
+      if (loadPref() === 'auto') applyTheme('auto');
+    });
     document.addEventListener('astro:page-load', initThemeToggle);
-    themeToggleWindow.__bubThemeTogglePageLoadBound = true;
+    themeToggleWindow.__bubThemeToggleBound = true;
   }
 </script>

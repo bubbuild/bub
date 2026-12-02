@@ -55,7 +55,7 @@ In `src/styles/global.css`, keep this setup:
 
 Do not import `tailwindcss` in that file. That import adds Preflight. Preflight overrides Starlight styles.
 
-Docs colors are the unlayered `--sl-color-*` block in `src/styles/global.css`. The `--color-gray-*` and `--color-accent-*` scales do not change those colors.
+Docs colors are the unlayered `--sl-color-*` block in `src/styles/global.css`, mapped directly to the shared OKLCH tokens. Theme state uses `html[data-theme]` (and `html[data-theme-pref]` for the 3-state toggle); do not reintroduce `.dark`.
 
 Astro 7 sets the default of `compressHTML` to `'jsx'`. This config sets `compressHTML` to `true`. That value keeps one space between inline elements. Do not remove it.
 

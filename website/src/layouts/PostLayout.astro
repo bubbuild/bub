@@ -84,7 +84,7 @@ const ogImage = `/og/posts/${postId}.png`;
   }
   .post-content p {
     margin-bottom: 1.25rem;
-    color: var(--muted-foreground);
+    color: var(--sl-color-text);
   }
   .post-content a {
     color: var(--foreground);
@@ -99,7 +99,7 @@ const ogImage = `/og/posts/${postId}.png`;
   .post-content ol {
     margin-bottom: 1.25rem;
     padding-left: 1.5rem;
-    color: var(--muted-foreground);
+    color: var(--sl-color-text);
   }
   .post-content ul {
     list-style-type: disc;
@@ -118,7 +118,7 @@ const ogImage = `/og/posts/${postId}.png`;
     font-style: italic;
   }
   .post-content code:not(:where(.not-content *)) {
-    font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.875em;
     padding: 0.125rem 0.375rem;
     background: var(--secondary);
@@ -130,7 +130,7 @@ const ogImage = `/og/posts/${postId}.png`;
     overflow-x: auto;
     background: var(--secondary);
     border: 1px solid var(--border);
-    font-family: 'JetBrains Mono Variable', ui-monospace, monospace;
+    font-family: var(--font-mono);
     font-size: 0.85rem;
     line-height: 1.7;
   }

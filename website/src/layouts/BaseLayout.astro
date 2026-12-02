@@ -62,7 +62,7 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
     <title>{title}</title>
     <meta name="description" content={description} />
     <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#252525" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="/favicon.ico" sizes="any" />
     <link
       rel="icon"
@@ -97,12 +97,21 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
     <meta name="twitter:image" content={ogImageUrl} />
     <script is:inline>
       (() => {
-        const stored = localStorage.getItem('starlight-theme');
-        const dark =
-          stored === 'dark' ||
-          (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.classList.toggle('dark', dark);
-        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+        let stored = null;
+        try {
+          stored = localStorage.getItem('starlight-theme');
+        } catch {
+          // Storage can be unavailable in privacy-restricted browser contexts.
+        }
+        const pref = stored === 'light' || stored === 'dark' ? stored : 'auto';
+        const resolved =
+          pref === 'auto'
+            ? window.matchMedia('(prefers-color-scheme: light)').matches
+              ? 'light'
+              : 'dark'
+            : pref;
+        document.documentElement.dataset.themePref = pref;
+        document.documentElement.dataset.theme = resolved;
       })();
     </script>
     <script is:inline src="/favicon-theme.js" defer></script>
