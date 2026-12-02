@@ -156,7 +156,9 @@ Common `client_args` keys:
 
 <a id="completion-args"></a>
 
-Common `completion_args` keys (call-level `options` override matching keys):
+For each model attempt, [provider-scoped options](#custom-providers) override global `completion_args`, and explicit per-turn options take precedence over both. Nested mappings such as `extra_body` are merged, with later values replacing matching keys.
+
+Common `completion_args` keys:
 
 | Key | Description |
 | --- | --- |
@@ -190,6 +192,7 @@ providers:
 | `api_base` | No | Endpoint URL; falls back to `api_base` mapping or `BUB_<NAME>_API_BASE` |
 | `api_key` | No | Endpoint API key; falls back to `api_key` mapping or `BUB_<NAME>_API_KEY` |
 | `headers` | No | Request headers for this provider name only. Overrides matching `client_args.headers` and the default `User-Agent`, ignoring case. |
+| `completion_args` | No | [Generation options](#completion-args) for this provider name only. They do not apply to other aliases or fallbacks on other providers. |
 
 Set [OpenRouter app attribution](https://openrouter.ai/docs/app-attribution) for the `openrouter:` prefix:
 
@@ -200,6 +203,18 @@ providers:
     headers:
       HTTP-Referer: https://example.com
       X-OpenRouter-Title: Example App
+```
+
+Send an endpoint-specific `service_tier` only to models with the `proxy:` prefix:
+
+```yaml
+providers:
+  proxy:
+    type: openai
+    api_base: https://llm-proxy.example.com/v1
+    completion_args:
+      extra_body:
+        service_tier: ultrafast
 ```
 
 ## ChannelSettings {#channel-settings}
