@@ -17,8 +17,8 @@ from bub.builtin.steering import InMemorySteeringInbox
 from bub.core import PromptContext
 from bub.core.context import default_tape_context
 from bub.core.events import StepFinished
-from bub.core.store import AsyncTapeStoreAdapter, InMemoryTapeStore
-from bub.core.tape import Tape, session_tape_name
+from bub.core.store import FORK_META_KEY, AsyncTapeStoreAdapter, InMemoryTapeStore
+from bub.core.tape import Tape, TapeEntry, session_tape_name
 from bub.core.tools import Tool, tool
 from bub.prompt import UserContent
 from bub.streaming import StreamEvent, StreamState
@@ -64,15 +64,15 @@ class _ForkCapture:
     """Records how session tapes are forked and when the forks close."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.merge_back_values: list[bool] = []
+        self.forks: list[tuple[bool, str | None]] = []
         self.exit_count = 0
         fork_tape = Tape.fork_tape
 
         @contextlib.asynccontextmanager
-        async def capture(tape: Tape, merge_back: bool = True) -> AsyncGenerator[Tape, None]:
-            self.merge_back_values.append(merge_back)
+        async def capture(tape: Tape, merge_back: bool = True, key: str | None = None) -> AsyncGenerator[Tape, None]:
+            self.forks.append((merge_back, key))
             try:
-                async with fork_tape(tape, merge_back=merge_back) as forked:
+                async with fork_tape(tape, merge_back=merge_back, key=key) as forked:
                     yield forked
             finally:
                 self.exit_count += 1
@@ -85,36 +85,59 @@ def fork_capture(monkeypatch: pytest.MonkeyPatch) -> _ForkCapture:
     return _ForkCapture(monkeypatch)
 
 
+async def _session_entries(agent: BubAgent, session_id: str) -> list[TapeEntry]:
+    tape = agent.tape(session_tape_name(session_id, Path("/tmp")))  # noqa: S108
+    return list(await tape.store.fetch_all(tape.query()))
+
+
 @pytest.mark.asyncio
-async def test_agent_run_regular_session_merges_back(fork_capture: _ForkCapture) -> None:
-    """A regular (non-temp) session should merge tape entries back."""
+async def test_agent_run_without_thread_writes_to_the_session_tape_without_a_fork(fork_capture: _ForkCapture) -> None:
     agent = _make_agent()
 
     result = await agent.run_stream(session_id="user/session1", prompt="hello", state={"_runtime_workspace": "/tmp"})  # noqa: S108
+    [event async for event in result]
 
-    assert fork_capture.merge_back_values == [True]
+    assert fork_capture.forks == []
+    entries = await _session_entries(agent, "user/session1")
+    assert "message" in {entry.kind for entry in entries}
+    assert all(FORK_META_KEY not in entry.meta for entry in entries)
+
+
+@pytest.mark.asyncio
+async def test_agent_run_with_thread_merges_back_a_fork_keyed_by_the_thread(fork_capture: _ForkCapture) -> None:
+    agent = _make_agent()
+
+    result = await agent.run_stream(
+        session_id="user/session1",
+        prompt="hello",
+        state={"_runtime_workspace": "/tmp", "_runtime_thread_id": "thread-1"},  # noqa: S108
+    )
+
+    assert fork_capture.forks == [(True, "thread-1")]
     assert fork_capture.exit_count == 0
 
     [event async for event in result]
 
-    assert fork_capture.merge_back_values == [True]
     assert fork_capture.exit_count == 1
+    entries = await _session_entries(agent, "user/session1")
+    assert "message" in {entry.kind for entry in entries}
+    assert {entry.meta.get(FORK_META_KEY) for entry in entries} == {"thread-1"}
 
 
 @pytest.mark.asyncio
 async def test_agent_run_temp_session_does_not_merge_back(fork_capture: _ForkCapture) -> None:
-    """A temp/ session should NOT merge tape entries back."""
+    """A temp/ session works on a fork that is dropped, with or without a thread."""
     agent = _make_agent()
 
     result = await agent.run_stream(session_id="temp/abc123", prompt="hello", state={"_runtime_workspace": "/tmp"})  # noqa: S108
 
-    assert fork_capture.merge_back_values == [False]
+    assert fork_capture.forks == [(False, None)]
     assert fork_capture.exit_count == 0
 
     [event async for event in result]
 
-    assert fork_capture.merge_back_values == [False]
     assert fork_capture.exit_count == 1
+    assert await _session_entries(agent, "temp/abc123") == []
 
 
 @pytest.mark.asyncio
@@ -348,7 +371,7 @@ async def test_agent_run_rejects_unknown_allowed_tools(fork_capture: _ForkCaptur
             state={"_runtime_workspace": "/tmp"},  # noqa: S108
             allowed_tools=["tests_missing_agent_tool"],
         )
-    assert fork_capture.merge_back_values == []
+    assert fork_capture.forks == []
 
 
 @pytest.mark.asyncio

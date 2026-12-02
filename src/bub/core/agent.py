@@ -141,27 +141,40 @@ class Agent:
         """Return tape ``name`` in the agent's store, with ``state`` as its turn state.
 
         Use it outside runs, for example to read a conversation or add an anchor; it
-        writes to the store directly. Runs work on a fork instead (see :meth:`session`).
+        writes to the store directly. A run may work on a fork instead (see :meth:`session`).
         """
         tapes = self._tapes
         return tapes.scoped(name, context=replace(tapes.context, state={} if state is None else state))
 
     @asynccontextmanager
     async def session(
-        self, name: str | Tape, *, state: TurnState | None = None, merge_back: bool = True
+        self,
+        name: str | Tape,
+        *,
+        state: TurnState | None = None,
+        merge_back: bool = True,
+        fork_key: str | None = None,
     ) -> AsyncGenerator[Tape]:
-        """Open a fork of tape ``name`` for one run, with ``state`` as its turn state.
+        """Open tape ``name`` for one run, with ``state`` as its turn state.
 
-        ``name`` may also be an open :class:`Tape`, such as another run's: the fork then
+        By default the run writes to the tape directly. With ``fork_key``, it works on a
+        fork with that ID, so runs with different keys on the same tape do not read each
+        other's entries until they finish; the fork's entries are also written to the tape
+        as they are appended. Without ``merge_back``, the run works on a fork whose entries
+        are dropped on exit.
+
+        ``name`` may also be an open :class:`Tape`, such as another run's: the run then
         starts from what that tape holds, including entries its own fork has not merged yet.
-        The fork's entries are also written to that tape as they are appended, unless
-        ``merge_back`` is false.
         """
         if isinstance(name, Tape):
             base = name.with_context(replace(name.context, state={} if state is None else state))
         else:
             base = self.tape(name, state=state)
-        async with base.fork_tape(merge_back=merge_back) as tape:
+        if merge_back and fork_key is None:
+            await base.ensure_bootstrap_anchor()
+            yield base
+            return
+        async with base.fork_tape(merge_back=merge_back, key=fork_key) as tape:
             await tape.ensure_bootstrap_anchor()
             yield tape
 
@@ -175,6 +188,7 @@ class Agent:
         tape: str | Tape,
         state: TurnState | None = None,
         merge_back: bool = True,
+        fork_key: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> AsyncGenerator[AsyncStreamEvents]:
         """Run ``model``, or the agent's model, on tape ``tape``; iterate the yielded stream to drive the loop.
@@ -185,11 +199,18 @@ class Agent:
                 async for event in stream:
                     ...
 
-        Leaving the block closes the stream, even after an early exit: the tape fork
-        closes and the trace span ends. See :meth:`start` for the parameters.
+        Leaving the block closes the stream, even after an early exit: the tape fork, if
+        any, closes and the trace span ends. See :meth:`start` for the parameters.
         """
         stream = await self.start(
-            prompt, model=model, options=options, tape=tape, state=state, merge_back=merge_back, metadata=metadata
+            prompt,
+            model=model,
+            options=options,
+            tape=tape,
+            state=state,
+            merge_back=merge_back,
+            fork_key=fork_key,
+            metadata=metadata,
         )
         async with aclosing(stream):
             yield stream
@@ -203,6 +224,7 @@ class Agent:
         tape: str | Tape,
         state: TurnState | None = None,
         merge_back: bool = True,
+        fork_key: str | None = None,
         metadata: dict[str, Any] | None = None,
     ) -> AsyncStreamEvents:
         """Start a run on tape ``tape`` and return its stream; the caller must close it.
@@ -215,8 +237,9 @@ class Agent:
         ``options`` are ``republic.ChatOptions`` (such as ``max_tokens`` or ``temperature``)
         sent with every model call of the run.
 
-        ``tape`` is a tape name, or an open tape to fork (see :meth:`session`). The run works
-        on a fork of the tape that stays open until the stream closes, even if it is never
+        ``tape`` is a tape name, or an open tape to start from. The run writes to it directly,
+        or works on a fork when ``fork_key`` is given or ``merge_back`` is false (see
+        :meth:`session`); the fork stays open until the stream closes, even if it is never
         consumed. ``state`` is the run's mutable
         turn state, carried by events and tools; ``metadata`` is attached to the
         ``RunStarted`` event. Each model step ends with a ``final`` event; the run ends
@@ -241,7 +264,9 @@ class Agent:
                 span.messages("gen_ai.input.messages", [republic.user(*prompt)])
                 if not any(prompt):
                     return _fixed_stream("error: empty prompt", ok=False, span=span, on_close=stack.aclose)
-                session = await stack.enter_async_context(self.session(tape, state=state, merge_back=merge_back))
+                session = await stack.enter_async_context(
+                    self.session(tape, state=state, merge_back=merge_back, fork_key=fork_key)
+                )
                 return await self.run_on(
                     session, prompt, model=model, options=options, metadata=metadata, span=span, on_close=stack.aclose
                 )

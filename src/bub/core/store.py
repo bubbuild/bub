@@ -290,8 +290,8 @@ class UnavailableTapeStore:
 
 FORK_META_KEY = "fork_id"
 
-# Forks that write through and have not been flushed, by fork ID.
-_LIVE_FORKS: weakref.WeakValueDictionary[str, ForkTapeStore] = weakref.WeakValueDictionary()
+# Forks that write through and have not been flushed.
+_LIVE_FORKS: weakref.WeakSet[ForkTapeStore] = weakref.WeakSet()
 
 
 class ForkTapeStore:
@@ -304,14 +304,22 @@ class ForkTapeStore:
     run's records survive the process. A copy that fails to write is retried, in order,
     by the next append and by :meth:`flush`. Without it, nothing reaches the parent.
 
-    Copies in the parent carry the fork's ID in ``meta["fork_id"]``; the fork skips them
-    when it reads the parent, and returns its own entries instead. It also skips the
-    copies of other forks in this process that have not been flushed yet, so a fork
-    reads another's entries only once that fork is done.
+    Copies in the parent carry the fork's ID in ``meta["fork_id"]``: ``key``, or a random
+    ID without one. The fork skips the copies it wrote when it reads the parent, and
+    returns its own entries instead. It also skips the copies written by other forks in
+    this process that have not been flushed yet, so a fork reads another's entries only
+    once that fork is done. Copies that earlier forks wrote under the same ``key`` are read
+    like any other parent entry.
     """
 
     def __init__(
-        self, parent: AsyncTapeStore, tape: str, *, sidecars: Iterable[str] = (), write_through: bool = False
+        self,
+        parent: AsyncTapeStore,
+        tape: str,
+        *,
+        sidecars: Iterable[str] = (),
+        write_through: bool = False,
+        key: str | None = None,
     ) -> None:
         self._parent = parent
         self._store = InMemoryTapeStore()
@@ -319,19 +327,29 @@ class ForkTapeStore:
         self._sidecars = tuple(dict.fromkeys(sidecars))
         self._managed_tapes = {tape, *self._sidecars}
         self._write_through = write_through
-        self._fork_id = uuid.uuid4().hex[:12]
+        self._fork_id = key or uuid.uuid4().hex[:12]
+        # With a key, other forks write copies under the same ID; the dates tell this fork's apart.
+        self._copied_dates: dict[str, set[str]] | None = {} if key else None
         self._reset_tapes: set[str] = set()
         self._pending_resets: set[str] = set()
         self._flushed: dict[str, int] = {}
         self._flush_failed: set[str] = set()
         self._flush_lock = asyncio.Lock()
         if write_through:
-            _LIVE_FORKS[self._fork_id] = self
+            _LIVE_FORKS.add(self)
 
-    def _other_live_forks(self, tape: str) -> set[str]:
-        return {
-            fork_id for fork_id, fork in list(_LIVE_FORKS.items()) if fork is not self and tape in fork._managed_tapes
-        }
+    def _other_live_forks(self, tape: str) -> list[ForkTapeStore]:
+        return [fork for fork in list(_LIVE_FORKS) if fork is not self and tape in fork._managed_tapes]
+
+    def _wrote(self, tape: str, entry: TapeEntry) -> bool:
+        """Whether ``entry`` is a copy this fork wrote to the parent."""
+        if entry.meta.get(FORK_META_KEY) != self._fork_id:
+            return False
+        return self._copied_dates is None or entry.date in self._copied_dates.get(tape, ())
+
+    @staticmethod
+    def _written_by(forks: Iterable[ForkTapeStore], tape: str, entry: TapeEntry) -> bool:
+        return any(fork._wrote(tape, entry) for fork in forks)
 
     async def list_tapes(self) -> list[str]:
         return await self._parent.list_tapes()
@@ -345,6 +363,8 @@ class ForkTapeStore:
             self._reset_tapes.add(tape)
             self._pending_resets.add(tape)
             self._flushed.pop(tape, None)
+            if self._copied_dates is not None:
+                self._copied_dates.pop(tape, None)
         if self._write_through:
             await self._write_through_flush(tape)
 
@@ -364,13 +384,15 @@ class ForkTapeStore:
         entries = itertools.chain([] if after_own_anchor else parent_entries, this_entries)
         return itertools.islice(entries, query._limit) if query._limit is not None else entries
 
-    def _fetch_local(self, query: TapeQuery[AsyncTapeStore], others: set[str]) -> tuple[list[TapeEntry], bool]:
+    def _fetch_local(
+        self, query: TapeQuery[AsyncTapeStore], others: list[ForkTapeStore]
+    ) -> tuple[list[TapeEntry], bool]:
         """Return the fork's entries that ``query`` selects, and whether one of its anchors bounds them."""
         bounds = _parse_datetime_range(*query._between_dates) if query._between_dates is not None else None
         entries: list[TapeEntry] = []
         after_anchor = False
         for entry in self._store.read(query.tape) or []:
-            if entry.meta.get(FORK_META_KEY) in others:
+            if self._written_by(others, query.tape, entry):
                 continue
             if entry.kind == "anchor":  # noqa: SIM102
                 if query._after_last or (query._after_anchor and entry.payload.get("name") == query._after_anchor):
@@ -386,7 +408,7 @@ class ForkTapeStore:
             entries.append(entry)
         return entries, after_anchor
 
-    async def _fetch_parent(self, query: TapeQuery[AsyncTapeStore], others: set[str]) -> Iterable[TapeEntry]:
+    async def _fetch_parent(self, query: TapeQuery[AsyncTapeStore], others: list[ForkTapeStore]) -> Iterable[TapeEntry]:
         """Answer ``query`` from the parent, without the copies of this fork and the ``others`` forks."""
         if query.tape in self._reset_tapes:
             return []
@@ -396,10 +418,9 @@ class ForkTapeStore:
             fetched = await self._parent.fetch_all(parent_query)
         except Exception:
             return []
-        hidden = {*others, self._fork_id}
-        return (entry for entry in fetched if entry.meta.get(FORK_META_KEY) not in hidden)
+        return (entry for entry in fetched if not self._written_by([self, *others], query.tape, entry))
 
-    async def _anchored_by(self, others: set[str], query: TapeQuery[AsyncTapeStore]) -> bool:
+    async def _anchored_by(self, others: list[ForkTapeStore], query: TapeQuery[AsyncTapeStore]) -> bool:
         """Whether the parent may have applied ``query`` from an anchor of the ``others`` forks."""
         if query.tape in self._reset_tapes:
             return False
@@ -409,9 +430,11 @@ class ForkTapeStore:
             anchors = await self._parent.fetch_all(TapeQuery(tape=query.tape, store=query.store, _kinds=("anchor",)))
         except Exception:
             return False
-        return any(entry.meta.get(FORK_META_KEY) in others for entry in anchors)
+        return any(self._written_by(others, query.tape, entry) for entry in anchors)
 
-    async def _fetch_without(self, others: set[str], query: TapeQuery[AsyncTapeStore]) -> Iterable[TapeEntry]:
+    async def _fetch_without(
+        self, others: list[ForkTapeStore], query: TapeQuery[AsyncTapeStore]
+    ) -> Iterable[TapeEntry]:
         """Answer ``query`` over the whole tape without the entries of the ``others`` forks.
 
         For when the parent cannot apply the query: it would start from an anchor one of
@@ -423,9 +446,8 @@ class ForkTapeStore:
                 fetched = await self._parent.fetch_all(TapeQuery(tape=query.tape, store=query.store))
             except Exception:
                 fetched = []
-        hidden = {*others, self._fork_id}
-        visible = [entry for entry in fetched if entry.meta.get(FORK_META_KEY) not in hidden]
-        local = [e for e in self._store.read(query.tape) or [] if e.meta.get(FORK_META_KEY) not in others]
+        visible = [entry for entry in fetched if not self._written_by([self, *others], query.tape, entry)]
+        local = [e for e in self._store.read(query.tape) or [] if not self._written_by(others, query.tape, e)]
         return _apply_query([*visible, *local], query)
 
     @staticmethod
@@ -466,6 +488,8 @@ class ForkTapeStore:
             for offset, entry in enumerate(entries, start=1):
                 self._redact_payload(entry.payload)
                 entry.meta[FORK_META_KEY] = self._fork_id
+                if self._copied_dates is not None:
+                    self._copied_dates.setdefault(tape, set()).add(entry.date)
                 try:
                     await self._parent.append(tape, entry)
                 except asyncio.CancelledError:
@@ -495,7 +519,7 @@ class ForkTapeStore:
         try:
             await self._flush_pending()
         finally:
-            _LIVE_FORKS.pop(self._fork_id, None)
+            _LIVE_FORKS.discard(self)
 
     async def _flush_pending(self) -> None:
         total = 0
