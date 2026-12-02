@@ -10,7 +10,9 @@ import republic
 from republic.errors import APIStatusError, StreamIncompleteError
 
 from bub.builtin.settings import AgentSettings
+from bub.core import Agent
 from bub.core.context import default_tape_context
+from bub.core.events import ToolCallStarted
 from bub.core.store import AsyncTapeStoreAdapter, FileTapeStore, InMemoryTapeStore
 from bub.core.tape import Tape, TapeContext, TapeEntry
 from bub.core.tools import Tool
@@ -226,30 +228,110 @@ async def test_tool_result_without_its_call_in_context_is_still_sent(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("arguments", ["[]", "null", "1", "not json"])
-async def test_invalid_tool_arguments_do_not_execute_the_handler(
-    tmp_path: Path, provider_service: ProviderService, arguments: str
+async def test_invalid_tool_arguments_come_back_to_the_model_as_a_failed_result(
+    provider_service: ProviderService, arguments: str
 ) -> None:
     provider_service.reply(
         sse(tool_events([{"index": 0, "id": "call-1", "function": {"name": "inspect", "arguments": arguments}}]))
     )
+    provider_service.reply(sse(chat_events("recovered")))
     invoked = []
+    store = InMemoryTapeStore()
+    async with provider_service.client() as client:
+        model = republic.get_model("openai:test", http_client=client, api_format="chat", api_key="test")
+        agent = Agent(store=store, tools=[Tool(name="inspect", handler=lambda: invoked.append(True))])
+        async with agent.run(["Inspect."], model=model, tape="invalid") as stream:
+            events = [event async for event in stream]
+
+    assert not invoked
+    assert events[-1].data == {"ok": True, "text": "recovered"}
+    [result] = next(event.data["tool_results"] for event in events if event.kind == "tool_result")
+    assert isinstance(result, BubError)
+    assert result.kind == ErrorKind.INVALID_INPUT
+    assert result.details == {"arguments": arguments, "arguments_length": len(arguments), "truncated": False}
+    # The call is sent back with arguments any provider accepts, followed by the error.
+    assistant, tool = provider_service.body()["messages"][-2:]
+    assert assistant["tool_calls"][0]["function"] == {"name": "inspect", "arguments": "{}"}
+    assert "Call it again with a JSON object" in tool["content"]
+
+
+@pytest.mark.asyncio
+async def test_tool_arguments_cut_off_at_the_token_limit_say_so(provider_service: ProviderService) -> None:
+    cut_off = '{"command": "' + "x" * 2000
+    call = {"index": 0, "id": "call-1", "function": {"name": "bash", "arguments": cut_off}}
+    provider_service.reply(sse([{"choices": [{"delta": {"tool_calls": [call]}, "finish_reason": "length"}]}, "[DONE]"]))
     async with provider_service.client() as client:
         runner = StepRunner(AgentSettings(client_args={"http_client": client, "api_format": "chat"}))
-        tape = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), TapeContext(anchor=None)).scoped("invalid")
-        with pytest.raises(BubError) as exc:
-            _ = [
-                event
-                async for event in runner.run(
-                    tape=tape,
-                    model="openai:test",
-                    tools=[Tool(name="inspect", handler=lambda: invoked.append(True))],
-                    system_prompt=None,
-                    prompt=to_content("Inspect."),
-                )
-            ]
-    assert exc.value.kind == ErrorKind.INVALID_INPUT
-    assert not invoked
-    assert not await tape.store.fetch_all(tape.query().kinds("tool_result"))
+        tape = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), TapeContext(anchor=None)).scoped("cut-off")
+        events = [
+            event
+            async for event in runner.run(
+                tape=tape,
+                model="openai:test",
+                tools=[Tool(name="bash", handler=lambda command: command)],
+                system_prompt=None,
+                prompt=to_content("Run it."),
+            )
+        ]
+
+    [result] = next(event.data["tool_results"] for event in events if event.kind == "tool_result")
+    assert "output token limit (max_tokens)" in result.message
+    assert result.details == {
+        "arguments": f"{cut_off[:500]}…{cut_off[-500:]}",
+        "arguments_length": len(cut_off),
+        "truncated": True,
+    }
+    [run] = [
+        entry for entry in await tape.store.fetch_all(tape.query().kinds("event")) if entry.payload["name"] == "run"
+    ]
+    assert run.payload["data"]["finish_reason"] == "length"
+
+
+@pytest.mark.asyncio
+async def test_step_failing_after_the_model_answered_is_recorded(provider_service: ProviderService) -> None:
+    provider_service.reply_chat("Checking.", [{"id": "call-1", "name": "inspect", "arguments": "{}"}])
+    store = InMemoryTapeStore()
+
+    def broken_handler(event: ToolCallStarted) -> None:
+        raise RuntimeError("handler broke")
+
+    async with provider_service.client() as client:
+        model = republic.get_model("openai:test", http_client=client, api_format="chat", api_key="test")
+        agent = Agent(store=store, tools=[Tool(name="inspect", handler=lambda: "ok")])
+        agent.events.on(ToolCallStarted, broken_handler)
+        with pytest.raises(RuntimeError, match="handler broke"):
+            async with agent.run(["Inspect."], model=model, tape="failed") as stream:
+                _ = [event async for event in stream]
+
+    entries = [
+        entry
+        for entry in store.read("failed") or []
+        if entry.kind not in {"anchor", "event"} or entry.payload["name"] == "run"
+    ]
+    error = {"kind": "unknown", "message": "handler broke"}
+    assert [(entry.kind, entry.payload) for entry in entries] == [
+        ("message", {"role": "user", "content": "Inspect."}),
+        (
+            "tool_call",
+            {"calls": [{"id": "call-1", "name": "inspect", "arguments": "{}", "metadata": {}}], "content": "Checking."},
+        ),
+        ("tool_result", {"results": [error]}),
+        ("error", error),
+        (
+            "event",
+            {
+                "name": "run",
+                "data": {
+                    "status": "error",
+                    "usage": entries[-1].payload["data"]["usage"],
+                    "provider": "openai",
+                    "model": "openai:test",
+                    "finish_reason": "tool_calls",
+                },
+            },
+        ),
+    ]
+    assert entries[-1].payload["data"]["usage"]["output_tokens"] == 2
 
 
 @pytest.mark.asyncio

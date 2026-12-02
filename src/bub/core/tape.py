@@ -465,6 +465,7 @@ class Tape:
         provider: str | None = None,
         model: str | None = None,
         usage: dict[str, Any] | None = None,
+        finish_reason: str | None = None,
         assistant_fields: dict[str, Any] | None = None,
     ) -> None:
         tape_name = self.name
@@ -496,6 +497,8 @@ class Tape:
             data["provider"] = provider
         if model:
             data["model"] = model
+        if finish_reason:
+            data["finish_reason"] = finish_reason
         await self.store.append(tape_name, TapeEntry.event("run", data, **meta))
 
     @staticmethod

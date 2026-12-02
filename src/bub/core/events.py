@@ -284,8 +284,8 @@ class ToolCallFinished(AgentEvent):
 class ChatFinished(TapeEvent):
     """One model step's exchange is complete and ready to be recorded.
 
-    Also emitted when the step fails before calling the model (``context_error``) or a
-    ``before_llm_call`` decision finishes it.
+    Also emitted when the step fails before calling the model (``context_error``), when it
+    fails after the model answered (``error``), or when a ``before_llm_call`` decision finishes it.
     """
 
     run_id: str
@@ -297,6 +297,8 @@ class ChatFinished(TapeEvent):
     tool_results: list[Any] | None = None
     usage: dict[str, Any] | None = None
     provider: str | None = None
+    finish_reason: str | None = None
+    """Why the model stopped, such as ``length`` when it reached the output token limit."""
     assistant_fields: dict[str, Any] = field(default_factory=dict)
     error: BubError | None = None
     context_error: BubError | None = None
