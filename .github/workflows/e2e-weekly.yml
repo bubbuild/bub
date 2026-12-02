@@ -88,7 +88,7 @@ jobs:
         timeout-minutes: 120
         shell: bash
         env:
-          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY || secrets.LANDING_API_KEY }}
           E2E_SUITE: ${{ inputs.suite || 'weekly' }}
           E2E_CASE: ${{ inputs.case }}
           E2E_MODEL: ${{ inputs.model || 'deepseek:deepseek-flash' }}
@@ -97,7 +97,7 @@ jobs:
           E2E_CONCURRENCY: ${{ inputs.concurrency || '2' }}
         run: |
           if [[ -z "$DEEPSEEK_API_KEY" ]]; then
-            echo '::error::DEEPSEEK_API_KEY is required to run the Harbor suite'
+            echo '::error::DEEPSEEK_API_KEY (or LANDING_API_KEY) is required to run the Harbor suite'
             exit 1
           fi
           args=(--suite "$E2E_SUITE" --model "$E2E_MODEL" --profile "$E2E_PROFILE"

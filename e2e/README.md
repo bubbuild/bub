@@ -58,7 +58,7 @@ uv run --project e2e bub-e2e report --output-dir .bub-e2e/run-<timestamp>
 
 [`.github/workflows/e2e-weekly.yml`](../.github/workflows/e2e-weekly.yml) runs Mondays at `03:30 UTC` and supports `workflow_dispatch` overrides (`suite`, `case`, `model`, `chaos_seed`, `profile`, `concurrency`):
 
-- **`e2e`**: runs the secret-free `oracle` step, then the `bubbuild/bub`-gated `suite` step (`concurrency: 2`, `DEEPSEEK_API_KEY` scoped to that step), publishes `report.md` to `$GITHUB_STEP_SUMMARY`, and uploads `oracle` and `e2e-weekly-report` artifacts. Missing reports set `has_runtime_defects=true`.
+- **`e2e`**: runs the secret-free `oracle` step, then the `bubbuild/bub`-gated `suite` step (`concurrency: 2`, using `DEEPSEEK_API_KEY` or falling back to `LANDING_API_KEY`), publishes `report.md` to `$GITHUB_STEP_SUMMARY`, and uploads `oracle` and `e2e-weekly-report` artifacts. Missing reports set `has_runtime_defects=true`.
 - **`triage`**: runs on the default branch only when `oracle` failed or `has_runtime_defects == 'true'` and `LANDING_MODEL` is configured. Uses pinned `bubbuild/landing` (`command: triage`, `issues: write`) to ignore `unsolved` cases, group `runtime_defect`s by root cause, and open at most 2 `ci/e2e-weekly` issues per run.
 
-Repository configuration: `DEEPSEEK_API_KEY` secret; optional `LANDING_API_KEY` secret and `LANDING_MODEL` / `LANDING_API_BASE` / `LANDING_COMPLETION_ARGS` / `LANDING_TRUST` variables.
+Repository configuration: `DEEPSEEK_API_KEY` (or `LANDING_API_KEY`) secret; optional `LANDING_MODEL` / `LANDING_API_BASE` / `LANDING_COMPLETION_ARGS` / `LANDING_TRUST` variables for `triage`.
