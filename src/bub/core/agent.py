@@ -6,9 +6,8 @@ import sys
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AsyncExitStack, aclosing, asynccontextmanager
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
-from json import JSONDecodeError
 from typing import Any, TypeVar
 
 import republic
@@ -438,39 +437,23 @@ class Agent:
             },
         }
         if tool_calls:
+            resolved: list[tuple[Tool, dict[str, Any]] | BubError] = []
             try:
-                tool_map, tool_invocations = await self._resolve_tool_calls(tape, tools, response)
+                tool_map, resolved = await self._resolve_tool_calls(tape, tools, response)
                 # Undecodable arguments are recorded as ``{}`` so the call can be sent back to any provider.
                 serialized_tool_calls = [
-                    asdict(tool_call) | ({"arguments": "{}"} if resolved.invalid else {})
-                    for tool_call, (resolved, _) in zip(tool_calls, tool_invocations, strict=True)
+                    asdict(tool_call) | ({"arguments": "{}"} if isinstance(item, BubError) else {})
+                    for tool_call, item in zip(tool_calls, resolved, strict=True)
                 ]
                 yield StreamEvent("tool_call", {"tool_calls": serialized_tool_calls})
                 turn_state["_runtime_tool_names"] = tuple(tool_map)
                 context = ToolContext(
                     tape=tape, run_id=run_id, state=turn_state, events=self.events, step_messages=new_messages
                 )
-                executor = ToolExecutor(events=self.events, max_concurrency=self.max_tool_concurrency)
-                execution = await executor.execute_many(
-                    [(resolved.tool, arguments) for resolved, arguments in tool_invocations],
-                    context=context,
-                    call_ids=[call.id for call in tool_calls],
-                )
+                tool_results = await self._execute_tool_calls(tool_calls, resolved, context)
             except Exception as exc:
-                # The model answered, so the step is recorded with its usage before it fails.
-                error = exc if isinstance(exc, BubError) else BubError(ErrorKind.UNKNOWN, f"{exc!s}")
-                await self._emit(
-                    ChatFinished,
-                    tape,
-                    response_text=text or None,
-                    tool_calls=serialized_tool_calls,
-                    # Every recorded call needs a result for the tape to replay.
-                    tool_results=[error] * len(serialized_tool_calls) or None,
-                    error=error,
-                    **finished,
-                )
+                await self._record_failed_step(tape, exc, text, serialized_tool_calls, resolved, finished)
                 raise
-            tool_results = execution.tool_results
         await self._emit(
             ChatFinished,
             tape,
@@ -485,15 +468,70 @@ class Agent:
         else:
             yield StreamEvent("final", {"ok": True, "text": text})
 
+    async def _record_failed_step(
+        self,
+        tape: Tape,
+        exc: Exception,
+        text: str,
+        tool_calls: list[dict[str, Any]],
+        resolved: Sequence[tuple[Tool, dict[str, Any]] | BubError],
+        finished: dict[str, Any],
+    ) -> None:
+        """Record a step that failed after the model answered, with its usage; ``exc`` stays the step's error."""
+        error = exc if isinstance(exc, BubError) else BubError(ErrorKind.UNKNOWN, f"{exc!s}")
+        # Every recorded call needs a result for the tape to replay, but which calls ran is not known.
+        unknown = BubError(
+            ErrorKind.UNKNOWN,
+            "The outcome of this call is unknown: the step failed before tool results were recorded "
+            f"({error.message}). The tool may or may not have run.",
+        )
+        results = [item if isinstance(item, BubError) else unknown for item in resolved]
+        try:
+            await self._emit(
+                ChatFinished,
+                tape,
+                response_text=text or None,
+                tool_calls=tool_calls,
+                tool_results=results if tool_calls else None,
+                error=error,
+                **finished,
+            )
+        except Exception:
+            logger.exception("chat.record.error tape={}", tape.name)
+
     async def _resolve_tool_calls(
         self, tape: Tape, tools: list[Tool], response: republic.Response
-    ) -> tuple[dict[str, Tool], list[tuple[_ResolvedTool, dict[str, Any]]]]:
+    ) -> tuple[dict[str, Tool], list[tuple[Tool, dict[str, Any]] | BubError]]:
         """Resolve a response's tool calls against the run's tools, and the agent's current ones if needed."""
         tool_map = {tool_item.name: tool_item for tool_item in tools}
-        if any(tool_call.name not in tool_map for tool_call in response.tool_calls):
+        calls = response.tool_calls
+        if any(tool_call.name not in tool_map for tool_call in calls):
             tool_map = {tool_item.name: tool_item for tool_item in await self.prepare_tools(tape, None)} | tool_map
+        # A response that stopped at the output token limit was cut off inside its last call.
         truncated = response.finish_reason == "length"
-        return tool_map, [_tool_invocation(call, tool_map, truncated=truncated) for call in response.tool_calls]
+        return tool_map, [
+            _tool_invocation(call, tool_map, truncated=truncated and index == len(calls) - 1)
+            for index, call in enumerate(calls)
+        ]
+
+    async def _execute_tool_calls(
+        self,
+        tool_calls: Sequence[republic.ToolCall],
+        resolved: Sequence[tuple[Tool, dict[str, Any]] | BubError],
+        context: ToolContext,
+    ) -> list[Any]:
+        """Execute the calls that resolved to a tool; the others keep their error as their result."""
+        results: list[Any] = list(resolved)
+        runnable = [index for index, item in enumerate(resolved) if not isinstance(item, BubError)]
+        executor = ToolExecutor(events=self.events, max_concurrency=self.max_tool_concurrency)
+        execution = await executor.execute_many(
+            [item for item in resolved if not isinstance(item, BubError)],
+            context=context,
+            call_ids=[tool_calls[index].id for index in runnable],
+        )
+        for index, result in zip(runnable, execution.tool_results, strict=True):
+            results[index] = result
+        return results
 
     def _model_client(self, model: Model | None) -> ModelClient:
         if model is None:
@@ -865,46 +903,45 @@ async def _stream_events(
                 })
 
 
-@dataclass(frozen=True)
-class _ResolvedTool:
-    tool: Tool
-    invalid: bool = False
-    """The model's arguments could not be decoded; ``tool`` reports that instead of running."""
-
-
 def _tool_invocation(
     tool_call: republic.ToolCall, tool_map: dict[str, Tool], *, truncated: bool = False
-) -> tuple[_ResolvedTool, dict[str, Any]]:
-    """Resolve a model tool call to (runtime tool, arguments).
+) -> tuple[Tool, dict[str, Any]] | BubError:
+    """Resolve a model tool call to (runtime tool, arguments), or to the error that is its result.
 
     Neither an unknown tool name nor undecodable arguments is treated as a fatal error:
-    each is surfaced as a placeholder ``Tool`` so the invocation flows through
-    ``ToolExecutor`` and comes back to the model as a failed ``tool_result`` it can
-    correct, instead of interrupting the turn. ``ToolCallStarted`` handlers may recover
-    an unknown tool into guidance; if none replaces the call, the placeholder raises a
-    clear tool error rather than succeeding with an empty result.
+    both come back to the model as a failed ``tool_result`` it can correct, instead of
+    interrupting the turn.
 
-    ``truncated`` says the response stopped at the output token limit, which is why
-    arguments are usually undecodable.
+    An unknown tool name is surfaced as a placeholder ``Tool`` so the invocation flows
+    through ``ToolExecutor`` and ``ToolCallStarted`` handlers can recover it into
+    guidance. If no hook replaces the call, the placeholder raises a clear tool error
+    rather than succeeding with an empty result.
+
+    Undecodable arguments resolve to a ``BubError`` and never reach ``ToolExecutor``:
+    there is no call for a handler to approve or replace. ``truncated`` says the
+    response stopped at the output token limit inside this call, which also covers
+    arguments cut off before their first character.
     """
     tool_name = tool_call.name
+    if truncated and tool_call.arguments.strip() in {"", "{}"}:
+        return _invalid_arguments(tool_call, "they are empty", truncated)
     try:
         arguments = tool_call.args
-    except JSONDecodeError as exc:
-        return _invalid_arguments(tool_call, f"they are not valid JSON ({exc})", truncated), {}
+    except (ValueError, RecursionError) as exc:
+        return _invalid_arguments(tool_call, f"they are not valid JSON ({exc})", truncated)
     if not isinstance(arguments, dict):
-        return _invalid_arguments(tool_call, "they are not a JSON object", truncated), {}
+        return _invalid_arguments(tool_call, "they are not a JSON object", truncated)
     tool_obj = tool_map.get(tool_name)
     if tool_obj is None:
 
         def raise_unknown_tool(**_: Any) -> None:
             raise BubError(ErrorKind.TOOL, f"Unknown tool name: {tool_name}.")
 
-        return _ResolvedTool(Tool(name=tool_name, handler=raise_unknown_tool)), arguments
-    return _ResolvedTool(tool_obj), arguments
+        return Tool(name=tool_name, handler=raise_unknown_tool), arguments
+    return tool_obj, arguments
 
 
-def _invalid_arguments(tool_call: republic.ToolCall, reason: str, truncated: bool) -> _ResolvedTool:
+def _invalid_arguments(tool_call: republic.ToolCall, reason: str, truncated: bool) -> BubError:
     raw = tool_call.arguments
     if truncated:
         message = (
@@ -922,8 +959,4 @@ def _invalid_arguments(tool_call: republic.ToolCall, reason: str, truncated: boo
     else:
         excerpt = raw
     details = {"arguments": excerpt, "arguments_length": len(raw), "truncated": truncated}
-
-    def raise_invalid_arguments(**_: Any) -> None:
-        raise BubError(ErrorKind.INVALID_INPUT, message, details=details)
-
-    return _ResolvedTool(Tool(name=tool_call.name, handler=raise_invalid_arguments), invalid=True)
+    return BubError(ErrorKind.INVALID_INPUT, message, details=details)
