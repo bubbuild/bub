@@ -11,6 +11,8 @@ import republic
 from bub.core.tape import TapeContext, TapeEntry, to_message
 from bub.core.tools import result_content
 
+INTERRUPTED_TOOL_RESULT = "[interrupted: the run stopped before this tool call returned a result]"
+
 
 def default_tape_context() -> TapeContext:
     """Return a context that replays the chat recorded by the agent loop, tool calls included, since the last anchor."""
@@ -19,23 +21,42 @@ def default_tape_context() -> TapeContext:
 
 
 def _select_messages(entries: Iterable[TapeEntry], _context: TapeContext) -> list[republic.Message]:
-    messages: list[republic.Message] = []
+    # Each group holds the messages of one entry. A tool call's results get the group
+    # after its call, wherever their entry is: runs on one tape may interleave entries.
+    groups: list[list[republic.Message]] = []
     calls: dict[str, republic.ToolCall] = {}
-    pending_calls: list[republic.ToolCall] = []
+    pending: dict[Any, _PendingCalls] = {}
 
     for entry in entries:
         match entry.kind:
             case "anchor":
-                messages.append(_anchor_message(entry))
+                groups.append([_anchor_message(entry)])
             case "message":
                 if isinstance(entry.payload, dict):
-                    messages.append(to_message(entry.payload, calls))
+                    groups.append([to_message(entry.payload, calls)])
             case "tool_call":
-                pending_calls = _append_tool_call_entry(messages, calls, entry)
+                run_id = entry.meta.get("run_id")
+                _interrupt(pending.pop(run_id, None))
+                if (message := _tool_call_message(calls, entry)) is not None:
+                    results: list[republic.Message] = []
+                    groups += [[message], results]
+                    pending[run_id] = (list(message.tool_calls), results)
             case "tool_result":
-                _append_tool_result_entry(messages, pending_calls, entry)
-                pending_calls = []
-    return messages
+                if (answered := pending.pop(entry.meta.get("run_id"), None)) is not None:
+                    _append_tool_result_entry(answered[1], answered[0], entry)
+    for unanswered in pending.values():
+        _interrupt(unanswered)
+    return [message for group in groups for message in group]
+
+
+type _PendingCalls = tuple[list[republic.ToolCall], list[republic.Message]]
+
+
+def _interrupt(pending: _PendingCalls | None) -> None:
+    """Answer calls whose results were never recorded, as when the process died mid-step."""
+    if pending is not None:
+        calls, results = pending
+        results.extend(republic.tool(call, INTERRUPTED_TOOL_RESULT, is_error=True) for call in calls)
 
 
 def _anchor_message(entry: TapeEntry) -> republic.Message:
@@ -44,19 +65,15 @@ def _anchor_message(entry: TapeEntry) -> republic.Message:
     return republic.assistant(content)
 
 
-def _append_tool_call_entry(
-    messages: list[republic.Message], calls: dict[str, republic.ToolCall], entry: TapeEntry
-) -> list[republic.ToolCall]:
+def _tool_call_message(calls: dict[str, republic.ToolCall], entry: TapeEntry) -> republic.Message | None:
     raw_calls = entry.payload.get("calls")
     if not isinstance(raw_calls, list) or not (tool_calls := [item for item in raw_calls if isinstance(item, dict)]):
-        return []
+        return None
     fields: dict[str, Any] = {key: entry.payload[key] for key in ("reasoning", "provider_data") if key in entry.payload}
-    message = to_message(
+    return to_message(
         {"role": "assistant", "content": entry.payload.get("content") or "", "tool_calls": tool_calls, **fields},
         calls,
     )
-    messages.append(message)
-    return list(message.tool_calls)
 
 
 def _append_tool_result_entry(

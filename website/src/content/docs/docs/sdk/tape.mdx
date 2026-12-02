@@ -252,7 +252,7 @@ As a reminder, custom business events written via `append_event()` are persisted
 
 ## Tape forks and `merge_back` {#forks-and-merges}
 
-Each `agent.run()` does not write directly to the main Tape; instead, it creates a temporary Tape fork for the Run and merges it back into the main Tape when the stream closes:
+Each `agent.run()` works on a temporary Tape fork of the main Tape. The fork keeps the Run's entries in memory as written, and copies each one to the main Tape as soon as it is appended:
 
 ```mermaid
 sequenceDiagram
@@ -260,16 +260,20 @@ sequenceDiagram
     participant Fork as Run Tape fork
     participant Main as Main Tape
     Host->>Fork: Enter agent.run(), record on fork
-    Host->>Fork: Append model output, tool I/O, and events
-    alt Normal completion
-        Host->>Fork: Exit async with, close stream
-    else Exception, cancellation, or early exit
-        Host->>Fork: Close unfinished stream
+    loop Each entry
+        Host->>Fork: Append model output, tool I/O, or an event
+        Fork->>Main: Write a copy at once (by default)
     end
-    Fork->>Main: Merge written records into Main Tape by default
+    Host->>Fork: Close the stream (success, exception, cancellation, or early exit)
+    Fork->>Main: Retry any copy that failed to write
 ```
 
-One important detail: **merging happens when the stream closes, not only when the task succeeds**. Even if a Run fails partway, is cancelled, or exits early, steps already recorded on the fork still merge into the main Tape by default.
+Two details follow from this:
+
+- **Records reach the main Tape during the Run, not when it succeeds.** If a Run fails partway, is cancelled, or the process is killed, the steps already recorded stay on the main Tape. Should the process die between a tool call and its result, the default context answers that call with an "interrupted" error result on the next Run.
+- **The copy on the main Tape holds only the text parts of a message.** Images and other media stay in the fork, where the Run's later steps still read them. Each copy carries the fork's ID in `meta["fork_id"]`.
+
+A copy that fails to write does not stop the Run: the fork retries it, in order, with the next entry and once more when the stream closes, where a failure on the main Tape is raised.
 
 To discard a Run's records on exit (e.g., for dry runs or previews), pass `merge_back=False`:
 
@@ -292,6 +296,6 @@ Tape forks manage conversation history only and **do not roll back external side
 
 ## Same-session concurrency and locking {#concurrency}
 
-If two concurrent requests call `agent.run()` with the same Tape name, each forks from the history visible at start and merges back on close. `core.Agent` does not queue same-session requests automatically.
+If two concurrent requests call `agent.run()` with the same Tape name, each writes its entries to the main Tape as it goes, so their records interleave there. A Run does not read the entries of another Run in the same process until that Run's stream closes; the default context then keeps each tool result next to its call. `core.Agent` does not queue same-session requests automatically.
 
 In a web service where requests in the same session depend on prior turns, **serialize requests per `session_id` with a lock**. `FileTapeStore` includes only a per-file thread lock within one process; see the [FastAPI capstone](/docs/sdk/web-service/#concurrency) for an in-process session lock example.

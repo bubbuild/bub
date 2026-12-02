@@ -103,7 +103,7 @@ async def test_tape_fork_binds_temporary_fork_store_to_scoped_tape(tmp_path: Pat
         assert first_store is not root.store
 
         await forked.append_event("step", {"value": 1})
-        assert parent.read("test-tape") is None
+        assert [entry.payload["name"] for entry in parent.read("test-tape") or []] == ["step"]
 
     assert [entry.payload["name"] for entry in parent.read("test-tape") or []] == ["step"]
 
@@ -213,3 +213,36 @@ def test_legacy_payloads_convert_to_republic_messages() -> None:
         ),
         republic.tool(call, '{"files": 2}'),
     ]
+
+
+@pytest.mark.asyncio
+async def test_default_context_answers_tool_calls_left_without_results() -> None:
+    store = InMemoryTapeStore()
+    tape = Tape(AsyncTapeStoreAdapter(store), default_tape_context()).scoped("test-tape")
+    await tape.ensure_bootstrap_anchor()
+    store.append(tape.name, TapeEntry.message({"role": "user", "content": "list files"}))
+    store.append(tape.name, TapeEntry.tool_call([{"id": "c1", "name": "bash", "arguments": "{}"}]))
+    store.append(tape.name, TapeEntry.message({"role": "user", "content": "are you there?"}))
+
+    messages = await tape.read_messages()
+
+    assert [message.role for message in messages] == ["user", "assistant", "tool", "user"]
+    assert messages[2].tool_call is not None
+    assert messages[2].tool_call.id == "c1"
+    assert messages[2].is_error
+
+
+@pytest.mark.asyncio
+async def test_default_context_keeps_tool_results_next_to_their_calls_when_runs_interleave() -> None:
+    store = InMemoryTapeStore()
+    tape = Tape(AsyncTapeStoreAdapter(store), default_tape_context()).scoped("test-tape")
+    await tape.ensure_bootstrap_anchor()
+    store.append(tape.name, TapeEntry.tool_call([{"id": "c1", "name": "bash", "arguments": "{}"}], run_id="a"))
+    store.append(tape.name, TapeEntry.message({"role": "user", "content": "from another run"}, run_id="b"))
+    store.append(tape.name, TapeEntry.tool_result(["listing"], run_id="a"))
+
+    messages = await tape.read_messages()
+
+    assert [message.role for message in messages] == ["assistant", "tool", "user"]
+    assert messages[1].text == "listing"
+    assert not messages[1].is_error

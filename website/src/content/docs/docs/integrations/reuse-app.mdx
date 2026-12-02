@@ -336,7 +336,7 @@ Whichever app-layer entry point you choose, verify these seven boundaries before
 3. **Settings are cached process-wide**: multiple `BubFramework` instances isolate plugin sets, but `Settings` instances are cached per process.
 4. **Catch exceptions in the host**: `run_stream()` and `process_inbound()` raise exceptions on failure; `on_error` hooks only log errors and do not suppress exceptions.
 5. **Serialize same-session concurrency**: lock per `session_id` in your host (e.g., `asyncio.Lock`), or use `ChannelManager` with `follow_up` admission.
-6. **Close event streams**: wrap streams with `contextlib.aclosing()`. Except for `temp/` sessions, ordinary sessions merge written fork records back into the main Tape on stream close.
+6. **Close event streams**: wrap streams with `contextlib.aclosing()`. Except for `temp/` sessions, ordinary sessions write their records to the main Tape as the run goes; closing the stream retries any that failed to write and lets other runs on the same Tape read them.
 7. **External side effects do not roll back**: model errors, cancellation, or discarding a Tape fork do not undo file edits, HTTP calls, or database writes already performed by tools.
 
 <a id="cli"></a>

@@ -132,17 +132,17 @@ class Agent:
 | `options` | `Mapping[str, Any] \| None` | `None` | Generation options passed to the underlying model call (`republic.ChatOptions`, such as `max_tokens` or `reasoning_effort`) |
 | `tape` | `str` | Required | Name of the conversation Tape used by this Run |
 | `state` | `TurnState \| None` | `None` | Request-scoped dictionary shared by tools and event handlers during this Run |
-| `merge_back` | `bool` | `True` | Whether to merge entries recorded on the Run's Tape fork back into the main Tape when the stream closes (see [forks and merges](/docs/sdk/tape/#forks-and-merges)) |
+| `merge_back` | `bool` | `True` | Whether entries recorded on the Run's Tape fork are also written to the main Tape, each as it is appended (see [forks and merges](/docs/sdk/tape/#forks-and-merges)) |
 | `metadata` | `dict[str, Any] \| None` | `None` | Run metadata emitted on `RunStarted`; never enters model context |
 
 **Methods**:
 
 | Method | Description |
 | --- | --- |
-| `run(...)` | Async context manager: runs on a fork of the named Tape, automatically closing the stream and merging according to `merge_back` on exit |
+| `run(...)` | Async context manager: runs on a fork of the named Tape, automatically closing the stream on exit; entries reach the main Tape according to `merge_back` |
 | `start(...)` | Same parameters as `run(...)`, but returns `AsyncStreamEvents` directly; the caller must call `await stream.aclose()` |
 | `tape(name, *, state=None)` | Returns a read-write `Tape` view for the given name without automatically writing an initial `session/start` anchor |
-| `session(name, *, state=None, merge_back=True)` | Async context manager: opens a fork of the named Tape and merges it on exit according to `merge_back` |
+| `session(name, *, state=None, merge_back=True)` | Async context manager: opens a fork of the named Tape, whose entries reach the main Tape according to `merge_back` |
 | `run_on(tape, prompt, ...)` | Executes a Run on an already opened `Tape` instance |
 | `run_once(...)` | Executes a single model Step and all tool calls requested by that response |
 | `run_command(tape, line)` | Executes a direct command line without calling the model |
@@ -455,7 +455,7 @@ class Tape:
 | `await info()` / `await anchors(limit=20)` | Returns `TapeInfo` statistics or a list of `AnchorSummary(name, state)` |
 | `await search(query)` | Runs the given `TapeQuery` and returns matching entries |
 | `await append_event(name, payload, **meta)` | Appends an `event` entry to the Tape |
-| `fork_tape(merge_back=True)` | Async context manager: reads and writes on a fork, merging back into the main Tape on exit by default |
+| `fork_tape(merge_back=True)` | Async context manager: reads and writes on a fork; by default each new entry is also written to the main Tape at once |
 
 `session_tape_name(session_id, workspace)` returns a physical Tape name of the form `<workspace hash>__<session hash>`.
 

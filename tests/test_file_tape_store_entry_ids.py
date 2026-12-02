@@ -8,16 +8,13 @@ from bub.core.tape import TapeEntry
 
 
 @pytest.mark.asyncio
-async def test_file_tape_store_assigns_monotonic_ids_when_merging_forked_entries(tmp_path) -> None:
+async def test_file_tape_store_assigns_monotonic_ids_to_entries_written_through_forks(tmp_path) -> None:
     parent = FileTapeStore(directory=tmp_path)
-    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "tape")
-
+    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "tape", write_through=True)
     await store.append("tape", TapeEntry.event(name="first", data={"n": 1}))
-    await store.merge_back()
 
-    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "tape")
+    store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "tape", write_through=True)
     await store.append("tape", TapeEntry.event(name="second", data={"n": 2}))
-    await store.merge_back()
 
     entries = parent.read("tape") or []
     assert [entry.id for entry in entries] == [1, 2]

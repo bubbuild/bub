@@ -154,7 +154,8 @@ class Agent:
 
         ``name`` may also be an open :class:`Tape`, such as another run's: the fork then
         starts from what that tape holds, including entries its own fork has not merged yet.
-        The fork merges back on exit unless ``merge_back`` is false.
+        The fork's entries are also written to that tape as they are appended, unless
+        ``merge_back`` is false.
         """
         if isinstance(name, Tape):
             base = name.with_context(replace(name.context, state={} if state is None else state))
@@ -185,7 +186,7 @@ class Agent:
                     ...
 
         Leaving the block closes the stream, even after an early exit: the tape fork
-        merges back and the trace span ends. See :meth:`start` for the parameters.
+        closes and the trace span ends. See :meth:`start` for the parameters.
         """
         stream = await self.start(
             prompt, model=model, options=options, tape=tape, state=state, merge_back=merge_back, metadata=metadata

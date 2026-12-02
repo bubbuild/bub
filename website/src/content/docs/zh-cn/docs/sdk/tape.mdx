@@ -252,7 +252,7 @@ async def add_order_note(note: str, *, context: ToolContext) -> str:
 
 ## 分支与合并策略（`merge_back`） {#forks-and-merges}
 
-每次调用 `agent.run()` 时，Bub 并不会直接往主 Tape 上裸写数据，而是先从主 Tape 派生一个临时分支记录本次运行，等事件流关闭时再合并回主 Tape：
+每次调用 `agent.run()` 时，Bub 会从主 Tape 派生一个临时分支来记录本次运行。分支在内存中保留原始条目，并在每条写入时立即把副本写到主 Tape：
 
 ```mermaid
 sequenceDiagram
@@ -260,16 +260,20 @@ sequenceDiagram
     participant Fork as 本次 Run 的 Tape 分支
     participant Main as 主 Tape
     Host->>Fork: 进入 agent.run()，在分支上记录
-    Host->>Fork: 写入模型输出、工具往返与事件
-    alt 正常结束
-        Host->>Fork: 退出 async with，关闭流
-    else 异常、取消或提前退出
-        Host->>Fork: 关闭未完成的流
+    loop 每条记录
+        Host->>Fork: 写入模型输出、工具往返或事件
+        Fork->>Main: 默认立即写入一份副本
     end
-    Fork->>Main: 默认将已写入分支的记录合并回主 Tape
+    Host->>Fork: 关闭流（正常结束、异常、取消或提前退出）
+    Fork->>Main: 重试此前写入失败的副本
 ```
 
-这里有一个非常关键的默认行为：**分支合并发生在流关闭的那一刻，而非任务完全成功时**。即使中途报错、取消或提前退出循环，此前已完成并写入分支的步骤默认仍会合并回主 Tape。
+由此有两点需要注意：
+
+- **记录在运行过程中就写入主 Tape，而不是等任务成功。** 即使中途报错、取消或进程被杀，此前已记录的步骤都保留在主 Tape 上。如果进程恰好在工具调用与其结果之间退出，默认上下文会在下次运行时为该调用补一条“已中断”的错误结果。
+- **主 Tape 上的副本只保留消息的文本部分。** 图片等媒体内容留在分支里，本次运行的后续步骤仍能读到。每份副本的 `meta["fork_id"]` 记录了分支 ID。
+
+副本写入失败不会中断运行：分支会在写下一条记录时按顺序重试，并在流关闭时再试一次；此时主 Tape 仍写入失败则抛出异常。
 
 若希望某次运行不修改原有会话历史（如预览或试运行），可设置 `merge_back=False`：
 
@@ -292,6 +296,6 @@ Tape 分支仅管理会话记录，**不回滚外部系统副作用**。即使�
 
 ## 同会话并发与加锁 {#concurrency}
 
-若两个并发请求同时对同一个 Tape 名称调用 `agent.run()`，它们会各自基于启动时的历史创建分支，并在结束时先后合并。`core.Agent` 不会自动对同会话请求排队。
+若两个并发请求同时对同一个 Tape 名称调用 `agent.run()`，它们会各自边运行边写入主 Tape，因此两者的记录会在主 Tape 上交错。同一进程内，一个 Run 在另一个 Run 的流关闭之前读不到对方的记录；之后默认上下文会把每条工具结果放回对应的调用之后。`core.Agent` 不会自动对同会话请求排队。
 
 在 Web 服务中，若同一会话的请求需要按顺序执行，**宿主程序应按 `session_id` 加锁串行化**。`FileTapeStore` 仅包含单进程文件线程锁，不提供跨进程锁；单进程会话锁示例见 [FastAPI 综合案例](/zh-cn/docs/sdk/web-service/#concurrency)。

@@ -269,7 +269,8 @@ async def test_subagent_leaves_parent_steering_messages_to_the_parent(
 
     [child] = requests_ending_with(provider_transport, "child task")
     assert "user follow-up" not in json.dumps(child)
-    assert requests_ending_with(provider_transport, "user follow-up")
+    bodies = [provider_transport.body(index) for index in range(len(provider_transport.requests))]
+    assert any("user follow-up" in json.dumps(body) for body in bodies if body != child)
 
 
 @pytest.mark.asyncio

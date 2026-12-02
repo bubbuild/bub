@@ -132,17 +132,17 @@ class Agent:
 | `options` | `Mapping[str, Any] \| None` | `None` | 传给底层模型生成调用的参数（对应 `republic.ChatOptions`，如 `max_tokens`、`reasoning_effort`） |
 | `tape` | `str` | 必填 | 本次 Run 使用的会话 Tape 名称 |
 | `state` | `TurnState \| None` | `None` | 本次 Run 内供工具和事件处理器共享的临时字典 |
-| `merge_back` | `bool` | `True` | 流关闭时是否将本次 Run 在分支上写入的记录合并回主 Tape（详见[分支合并策略](/zh-cn/docs/sdk/tape/#forks-and-merges)） |
+| `merge_back` | `bool` | `True` | 本次 Run 在分支上写入的记录是否同时逐条写入主 Tape（详见[分支合并策略](/zh-cn/docs/sdk/tape/#forks-and-merges)） |
 | `metadata` | `dict[str, Any] \| None` | `None` | 随 `RunStarted` 事件发出的调用元数据，不进入模型上下文 |
 
 **核心方法说明**：
 
 | 方法 | 说明 |
 | --- | --- |
-| `run(...)` | 异步上下文管理器：在命名 Tape 的分支上启动一次 Run，退出 `async with` 时自动关闭流并按 `merge_back` 合并记录 |
+| `run(...)` | 异步上下文管理器：在命名 Tape 的分支上启动一次 Run，退出 `async with` 时自动关闭流；记录是否写入主 Tape 由 `merge_back` 决定 |
 | `start(...)` | 与 `run(...)` 参数一致，但直接返回 `AsyncStreamEvents`，需由调用方手动调用 `await stream.aclose()` |
 | `tape(name, *, state=None)` | 返回指定名称的 `Tape` 读写视图（不会自动写入 `session/start` 初始锚点） |
-| `session(name, *, state=None, merge_back=True)` | 异步上下文管理器：打开指定 Tape 的临时分支并在退出时按 `merge_back` 合并 |
+| `session(name, *, state=None, merge_back=True)` | 异步上下文管理器：打开指定 Tape 的临时分支，其记录是否写入主 Tape 由 `merge_back` 决定 |
 | `run_on(tape, prompt, ...)` | 在一个已经打开的 `Tape` 实例上运行一次 Run |
 | `run_once(...)` | 仅执行单个模型 Step 及其请求的全部工具调用 |
 | `run_command(tape, line)` | 直接执行一条带命令前缀的工具命令，不调用模型 |
@@ -455,7 +455,7 @@ class Tape:
 | `await info()` / `await anchors(limit=20)` | 分别返回 `TapeInfo` 统计信息和 `list[AnchorSummary]` 历史锚点列表 |
 | `await search(query)` | 执行传入的 `TapeQuery` 并返回匹配的 `list[TapeEntry]` |
 | `await append_event(name, payload, **meta)` | 向 Tape 显式追加一条 `kind="event"` 的业务事件记录 |
-| `fork_tape(merge_back=True)` | 异步上下文管理器：在临时分支上读写，退出时默认将新条目合并回主 Tape |
+| `fork_tape(merge_back=True)` | 异步上下文管理器：在临时分支上读写；默认每条新条目会同时立即写入主 Tape |
 
 `session_tape_name(session_id, workspace)` 生成 `<workspace hash>__<session hash>` 格式的物理 Tape 名称，供应用层隔离不同工作区下的会话。
 

@@ -547,13 +547,17 @@ class Tape:
 
     @contextlib.asynccontextmanager
     async def fork_tape(self, merge_back: bool = True) -> AsyncGenerator[Tape, None]:
+        """Open a fork of this tape and its sidecar tapes.
+
+        With ``merge_back``, each entry appended to the fork is also written to this
+        tape's store right away; otherwise the fork's entries are dropped on exit.
+        """
         from bub.core.store import ForkTapeStore
 
         managed_sidecars = tuple(sidecar_tape_name(self.name, sidecar.name) for sidecar in self.sidecars)
-        fork_store = ForkTapeStore(self.store, self.name, sidecars=managed_sidecars)
+        fork_store = ForkTapeStore(self.store, self.name, sidecars=managed_sidecars, write_through=merge_back)
         forked = replace(self, store=fork_store)
         try:
             yield forked
         finally:
-            if merge_back:
-                await fork_store.merge_back()
+            await fork_store.flush()
