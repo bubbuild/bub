@@ -460,6 +460,68 @@ async def test_cancelled_wait_leaves_the_subagent_result_for_steering(
 
 
 @pytest.mark.asyncio
+async def test_repeated_cancellation_does_not_interrupt_subagent_notifications(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reply_texts(provider_transport, 2)
+    context = parent_context(runtime)
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    enqueue_message = inbox.enqueue_message
+    release_children = asyncio.Event()
+    waiting = asyncio.Event()
+    delivering = asyncio.Event()
+    release_delivery = asyncio.Event()
+    finished = []
+
+    async def pause_delivery(message: Any, state: dict[str, Any]) -> None:
+        delivering.set()
+        await release_delivery.wait()
+        await enqueue_message(message, state)
+
+    monkeypatch.setattr(inbox, "enqueue_message", pause_delivery)
+
+    @runtime.events.on(SubagentStarted)
+    async def pause_child(event: SubagentStarted) -> None:
+        await release_children.wait()
+
+    first = await run_subagent.run(prompt="first", context=context)
+    second = await run_subagent.run(prompt="second", context=context)
+    task_ids = [first["task_id"], second["task_id"]]
+
+    async def wait_for_children() -> None:
+        waiting.set()
+        await subagent_wait.run(task_ids=task_ids, context=context)
+
+    waiter = asyncio.create_task(wait_for_children())
+
+    @runtime.events.on(SubagentFinished)
+    def cancel_wait_after_settlement(event: SubagentFinished) -> None:
+        finished.append(event.task.task_id)
+        if len(finished) == 2:
+            waiter.cancel()
+
+    try:
+        async with asyncio.timeout(5):
+            await waiting.wait()
+            release_children.set()
+            await delivering.wait()
+            waiter.cancel()
+            release_delivery.set()
+            with pytest.raises(asyncio.CancelledError):
+                await waiter
+    finally:
+        release_children.set()
+        release_delivery.set()
+        await asyncio.gather(*(subagent_manager.get(task_id)._runner for task_id in task_ids))
+
+    messages = await inbox.drain_messages(dict(PARENT_KEY))
+    assert len(messages) == 2
+    for task_id in task_ids:
+        assert sum(f'task_id="{task_id}"' in message.content for message in messages) == 1
+
+
+@pytest.mark.asyncio
 async def test_wait_without_ids_covers_unread_tasks_of_the_session() -> None:
     agent = FakeAgent()
     context = FakeContext({"_runtime_agent": agent, "session_id": "wait-session"})

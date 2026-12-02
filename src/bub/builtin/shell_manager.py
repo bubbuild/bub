@@ -9,6 +9,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from bub.environment import Environment, LocalEnvironment, Process
+from bub.utils import finish_cleanup
 
 
 @dataclass(eq=False)
@@ -60,7 +61,7 @@ class ShellManager:
         finally:
             scope.closed = True
             try:
-                await self._finish_cleanup(asyncio.create_task(self._close_scope(scope)))
+                await finish_cleanup(asyncio.create_task(self._close_scope(scope)))
             finally:
                 self._scope.reset(token)
 
@@ -89,7 +90,7 @@ class ShellManager:
             except asyncio.CancelledError:
                 # Spawning can finish after cancellation; retain ownership until it is cleaned up.
                 try:
-                    await self._finish_cleanup(task)
+                    await finish_cleanup(task)
                 finally:
                     if not task.cancelled() and task.exception() is None:
                         await self._terminate_shells([task.result()])
@@ -130,7 +131,7 @@ class ShellManager:
 
     async def terminate(self, shell_id: str) -> ManagedShell:
         shell = self.get(shell_id)
-        return await self._finish_cleanup(self._termination(shell))
+        return await finish_cleanup(self._termination(shell))
 
     def _termination(self, shell: ManagedShell) -> asyncio.Task[ManagedShell]:
         if shell.termination_task is None:
@@ -144,23 +145,7 @@ class ShellManager:
             if errors:
                 raise BaseExceptionGroup("shell cleanup failed", errors)
 
-        await self._finish_cleanup(asyncio.create_task(cleanup()))
-
-    @staticmethod
-    async def _finish_cleanup[T](task: asyncio.Task[T]) -> T:
-        """Finish cleanup before propagating cancellation, including repeated cancellation."""
-        cancelled: asyncio.CancelledError | None = None
-        while not task.done():
-            try:
-                await asyncio.shield(task)
-            except asyncio.CancelledError as exc:
-                if task.cancelled():
-                    raise
-                cancelled = exc
-        result = task.result()
-        if cancelled is not None:
-            raise cancelled
-        return result
+        await finish_cleanup(asyncio.create_task(cleanup()))
 
     async def _terminate(self, shell: ManagedShell) -> ManagedShell:
         self._signal_shell(shell, kill=False)
@@ -216,7 +201,7 @@ class ShellManager:
             await self._terminate_shells([shell])
             raise
         if shell.termination_task is not None:
-            return await self._finish_cleanup(shell.termination_task)
+            return await finish_cleanup(shell.termination_task)
         if self._is_running(shell):
             # The leader and its pipes can exit while redirected children remain alive.
             return await self.terminate(shell_id)
