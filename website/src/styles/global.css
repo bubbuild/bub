@@ -15,31 +15,6 @@
   --font-mono: var(--font-jetbrains-mono);
   --font-heading: var(--font-sans);
 
-  /* starlight-tailwind maps these scales into --sl-color-*; keep chroma 0 for monochrome. */
-  --color-accent-50: oklch(0.985 0 0);
-  --color-accent-100: oklch(0.97 0 0);
-  --color-accent-200: oklch(0.922 0 0);
-  --color-accent-300: oklch(0.87 0 0);
-  --color-accent-400: oklch(0.708 0 0);
-  --color-accent-500: oklch(0.556 0 0);
-  --color-accent-600: oklch(0.47 0 0);
-  --color-accent-700: oklch(0.35 0 0);
-  --color-accent-800: oklch(0.269 0 0);
-  --color-accent-900: oklch(0.205 0 0);
-  --color-accent-950: oklch(0.145 0 0);
-
-  --color-gray-50: oklch(0.985 0 0);
-  --color-gray-100: oklch(0.97 0 0);
-  --color-gray-200: oklch(0.922 0 0);
-  --color-gray-300: oklch(0.87 0 0);
-  --color-gray-400: oklch(0.708 0 0);
-  --color-gray-500: oklch(0.556 0 0);
-  --color-gray-600: oklch(0.47 0 0);
-  --color-gray-700: oklch(0.35 0 0);
-  --color-gray-800: oklch(0.269 0 0);
-  --color-gray-900: oklch(0.205 0 0);
-  --color-gray-950: oklch(0.145 0 0);
-
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -81,7 +56,8 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
-:root {
+:root,
+::backdrop {
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
@@ -114,49 +90,11 @@
   --sidebar-accent-foreground: oklch(0.205 0 0);
   --sidebar-border: oklch(0.922 0 0);
   --sidebar-ring: oklch(0.708 0 0);
-
-  --site-shadow-elevated: 0 8px 30px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.04);
-  --site-shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.03);
-  --site-shadow-card-strong: 0 2px 10px rgb(0 0 0 / 0.04);
-  --site-grid-dot: #999;
-  --site-accent-live: oklch(0.72 0.17 155);
-  --site-accent-live-shadow: oklch(0.72 0.17 155 / 0.5);
-  --site-accent-live-shadow-dim: oklch(0.72 0.17 155 / 0.15);
-  --site-accent-signal: oklch(0.7 0.15 250);
-  --site-accent-signal-soft: oklch(0.7 0.15 250 / 0.5);
-  --site-accent-signal-emphasis: oklch(0.7 0.15 250 / 0.4);
-  --site-accent-signal-rule: oklch(0.7 0.15 250 / 0.2);
-  --site-accent-signal-border: oklch(0.7 0.15 250 / 0.3);
-  --site-accent-signal-dashed: oklch(0.7 0.15 250 / 0.35);
-  --site-accent-signal-dashed-border: oklch(0.7 0.15 250 / 0.15);
-  --site-accent-signal-bg: oklch(0.7 0.15 250 / 0.06);
-  --site-accent-signal-bg-subtle: oklch(0.7 0.15 250 / 0.03);
-  --site-accent-signal-bg-strong: oklch(0.7 0.15 250 / 0.1);
-  --site-accent-signal-shadow: oklch(0.7 0.15 250 / 0.25);
-  --site-accent-warm: oklch(0.72 0.17 78);
-  --site-accent-warm-shadow: rgb(255 196 82 / 0.35);
-  --site-accent-warm-shadow-idle: rgb(255 196 82 / 0);
-  --site-hook-ping-ring: oklch(0.55 0.06 260 / 0.2);
-  --site-hook-ping-ring-soft: oklch(0.55 0.06 260 / 0.06);
-  --site-hook-ping-ring-idle: oklch(0.55 0.06 260 / 0);
-  --site-hook-ping-glow: oklch(0.55 0.06 260 / 0.15);
-  --site-hook-ping-glow-soft: oklch(0.55 0.06 260 / 0.06);
-  --site-hook-ping-glow-idle: oklch(0.55 0.06 260 / 0);
-
-  --site-testimonial-1: oklch(0.62 0.04 40);
-  --site-testimonial-2: oklch(0.58 0.03 185);
-  --site-testimonial-3: oklch(0.48 0.025 227);
-  --site-testimonial-4: oklch(0.7 0.04 84);
-  --site-testimonial-5: oklch(0.66 0.04 70);
-
-  --site-ambient-1: oklch(0.88 0.025 250 / 0.5);
-  --site-ambient-2: oklch(0.9 0.02 78 / 0.4);
-  --site-ambient-3: oklch(0.87 0.018 155 / 0.35);
 }
 
-/* Landing uses .dark; Starlight docs use [data-theme="dark"]. ThemeToggle sets both. */
-.dark,
-[data-theme='dark'] {
+/* Single dark-mode source of truth shared by site pages and Starlight docs. */
+[data-theme='dark'],
+[data-theme='dark'] ::backdrop {
   --background: oklch(0.145 0 0);
   --foreground: oklch(0.985 0 0);
   --card: oklch(0.205 0 0);
@@ -188,64 +126,72 @@
   --sidebar-accent-foreground: oklch(0.985 0 0);
   --sidebar-border: oklch(1 0 0 / 10%);
   --sidebar-ring: oklch(0.556 0 0);
-
-  --site-shadow-elevated:
-    0 8px 30px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.25), 0 0 0 1px rgb(255 255 255 / 0.04);
-  --site-shadow-card: 0 1px 2px rgb(0 0 0 / 0.25), 0 2px 8px rgb(0 0 0 / 0.18);
-  --site-shadow-card-strong: 0 2px 10px rgb(0 0 0 / 0.3);
-  --site-grid-dot: #555;
-
-  --site-testimonial-1: oklch(0.55 0.04 40);
-  --site-testimonial-2: oklch(0.52 0.03 185);
-  --site-testimonial-3: oklch(0.42 0.025 227);
-  --site-testimonial-4: oklch(0.6 0.04 84);
-  --site-testimonial-5: oklch(0.58 0.04 70);
-
-  --site-ambient-1: oklch(0.22 0.03 250 / 0.5);
-  --site-ambient-2: oklch(0.25 0.025 78 / 0.4);
-  --site-ambient-3: oklch(0.2 0.02 155 / 0.35);
 }
 
 /*
- * Unlayered Starlight overrides — bridge auto-map is too dark for monochrome
- * link text (e.g. accent-600 → oklch(0.47)).
+ * Unlayered Starlight overrides — map directly onto the shared OKLCH tokens so
+ * site pages and Starlight docs share one monochrome palette and content width.
  */
-:root {
+:root,
+::backdrop {
   --sl-font: var(--font-outfit);
   --sl-font-mono: var(--font-jetbrains-mono);
+  --sl-content-width: 52rem;
 
-  --sl-color-white: hsl(0, 0%, 100%);
-  --sl-color-gray-1: hsl(0, 0%, 96%);
-  --sl-color-gray-2: hsl(0, 0%, 64%);
-  --sl-color-gray-3: hsl(0, 0%, 47%);
-  --sl-color-gray-4: hsl(0, 0%, 35%);
-  --sl-color-gray-5: hsl(0, 0%, 25%);
-  --sl-color-gray-6: hsl(0, 0%, 18%);
-  --sl-color-black: hsl(0, 0%, 11%);
+  --sl-color-white: var(--foreground);
+  --sl-color-gray-1: var(--primary);
+  --sl-color-gray-2: var(--muted-foreground);
+  --sl-color-gray-3: var(--ring);
+  --sl-color-gray-4: oklch(0.38 0 0);
+  --sl-color-gray-5: var(--secondary);
+  --sl-color-gray-6: var(--card);
+  --sl-color-black: var(--background);
 
-  --sl-color-accent-low: hsl(0, 0%, 25%);
-  --sl-color-accent: hsl(0, 0%, 64%);
-  --sl-color-accent-high: hsl(0, 0%, 96%);
+  --sl-color-accent-low: var(--secondary);
+  --sl-color-accent: var(--muted-foreground);
+  --sl-color-accent-high: var(--foreground);
+  --sl-color-text-invert: var(--primary-foreground);
+  --sl-color-hairline-shade: var(--border);
 }
 
 :root[data-theme='light'],
 [data-theme='light'] ::backdrop {
-  --sl-color-white: hsl(0, 0%, 11%);
-  --sl-color-gray-1: hsl(0, 0%, 18%);
-  --sl-color-gray-2: hsl(0, 0%, 25%);
-  --sl-color-gray-3: hsl(0, 0%, 35%);
-  --sl-color-gray-4: hsl(0, 0%, 47%);
-  --sl-color-gray-5: hsl(0, 0%, 80%);
-  --sl-color-gray-6: hsl(0, 0%, 93%);
-  --sl-color-gray-7: hsl(0, 0%, 98%);
-  --sl-color-black: hsl(0, 0%, 100%);
+  --sl-color-white: var(--foreground);
+  --sl-color-gray-1: var(--primary);
+  --sl-color-gray-2: oklch(0.32 0 0);
+  --sl-color-gray-3: var(--muted-foreground);
+  --sl-color-gray-4: var(--ring);
+  --sl-color-gray-5: var(--border);
+  --sl-color-gray-6: var(--secondary);
+  --sl-color-gray-7: var(--sidebar);
+  --sl-color-black: var(--background);
 
-  --sl-color-accent-high: hsl(0, 0%, 11%);
-  --sl-color-accent: hsl(0, 0%, 18%);
-  --sl-color-accent-low: hsl(0, 0%, 93%);
+  --sl-color-accent-high: var(--foreground);
+  --sl-color-accent: var(--primary);
+  --sl-color-accent-low: var(--secondary);
+  --sl-color-text-invert: var(--primary-foreground);
+  --sl-color-hairline-shade: var(--border);
 }
 
 @layer base {
+  /*
+   * Fallbacks for Starlight/Expressive Code variables on non-Starlight pages
+   * (landing, blog) where Starlight's `props.css` is not loaded. Because
+   * `@layer base` precedes `@layer starlight`, `props.css` still wins on docs.
+   */
+  :root {
+    --__sl-font: var(--font-sans);
+    --__sl-font-mono: var(--font-mono);
+    --sl-text-code: 0.875rem;
+    --sl-line-height: 1.75;
+    --sl-line-height-headings: 1.2;
+    --sl-outline-offset-inside: -0.1875rem;
+    --sl-color-text: var(--sl-color-gray-2);
+    --sl-color-text-accent: var(--sl-color-accent-high);
+  }
+  :root[data-theme='light'] {
+    --sl-color-text-accent: var(--sl-color-accent);
+  }
   * {
     @apply border-border outline-ring/50;
   }
@@ -255,18 +201,30 @@
   }
   html {
     @apply bg-background;
+    color-scheme: dark;
     scroll-behavior: smooth;
     overflow-x: clip;
+  }
+  html[data-theme='light'] {
+    color-scheme: light;
+  }
+  [lang]:where(:lang(zh), :lang(ja)) {
+    text-autospace: normal;
+  }
+  [lang]:where(:not(:lang(zh), :lang(ja))) {
+    text-autospace: initial;
+  }
+  pre,
+  code,
+  samp,
+  kbd {
+    text-autospace: no-autospace;
   }
   ::selection {
     background-color: var(--primary);
     color: var(--primary-foreground);
   }
   :focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
-  }
-  a:focus-visible {
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
@@ -281,20 +239,6 @@
     /* Even a short transition makes Mermaid measure intermediate SVG transforms. */
     transition-duration: 0s !important;
     scroll-behavior: auto !important;
-  }
-}
-
-/* Widen body past Starlight's 45rem default so wide screens don't look right-biased. */
-.content-panel > .sl-container {
-  --sl-content-width: 52rem;
-}
-
-@media (min-width: 72rem) {
-  .content-panel > .sl-container {
-    margin-inline: auto;
-  }
-  .right-sidebar-container {
-    width: var(--sl-sidebar-width);
   }
 }
 
@@ -322,112 +266,6 @@
   .sl-markdown-content :is(th, td) code:not(:where(.not-content *)) {
     overflow-wrap: break-word;
   }
-}
-
-/* Shared Expressive Code presentation. */
-.site-code-block {
-  --ec-brdWd: 0px;
-  --ec-brdRad: 0px;
-  --ec-codeBg: var(--card);
-  --ec-frm-edBg: var(--card);
-  --ec-frm-edTabBarBg: var(--secondary);
-  --ec-frm-edTabBarBrdCol: var(--border);
-  --ec-frm-edTabBarBrdBtmCol: var(--border);
-  --ec-frm-edActTabBg: var(--card);
-  --ec-frm-edActTabFg: var(--muted-foreground);
-  --ec-frm-edActTabIndTopCol: transparent;
-  --ec-frm-edActTabIndBtmCol: transparent;
-  --ec-frm-inlBtnFg: var(--muted-foreground);
-  --ec-frm-inlBtnBg: var(--ec-frm-inlBtnFg);
-  --ec-frm-inlBtnBrd: var(--ec-frm-inlBtnFg);
-  --ec-codeFontFml: var(--font-mono);
-  --ec-codeFontSize: 0.78rem;
-  --ec-codeLineHt: 1.7;
-  --ec-codePadBlk: 1rem;
-  --ec-codePadInl: 1.25rem;
-  --ec-uiFontFml: var(--font-mono);
-  --ec-uiFontSize: 0.78rem;
-  --ec-uiPadBlk: 0.4rem;
-  --ec-uiPadInl: 1rem;
-  margin: 0;
-}
-
-.site-code-block pre > code {
-  padding: var(--ec-codePadBlk) 0;
-  font-size: var(--ec-codeFontSize);
-  line-height: var(--ec-codeLineHt);
-}
-
-.site-code-block .ec-line .code {
-  padding-inline-start: calc(var(--ecIndent, 0ch) + var(--ec-codePadInl) - var(--ecGtrBrdWd));
-  padding-inline-end: var(--ec-codePadInl);
-}
-
-.site-code-block .frame.has-title:not(.is-terminal) .title {
-  padding: calc(var(--ec-uiPadBlk) + var(--ec-frm-edActTabIndHt)) var(--ec-uiPadInl);
-}
-
-.site-code-block .copy button {
-  border-radius: 0.2rem;
-  background: var(--ec-codeBg);
-  opacity: 0.75;
-}
-
-.site-code-block .copy button > div {
-  background: var(--ec-frm-inlBtnBg);
-}
-
-.site-code-block .copy button::before {
-  border: var(--ec-brdWd) solid var(--ec-frm-inlBtnBrd);
-}
-
-.site-code-block .copy button::after {
-  margin: 0.475rem;
-}
-
-@media (hover: hover) {
-  .site-code-block .copy button {
-    opacity: 0;
-  }
-
-  .site-code-block .frame:hover .copy button:not(:hover),
-  .site-code-block .frame:focus-within :focus-visible ~ .copy button:not(:hover),
-  .site-code-block .frame .copy .feedback.show ~ button:not(:hover) {
-    opacity: 0.75;
-  }
-}
-
-.site-code-block .copy button:hover,
-.site-code-block .copy button:focus-visible {
-  opacity: 1;
-}
-
-.site-code-block--no-copy .copy {
-  display: none;
-}
-
-.install-tabs [role='tablist'] {
-  border-bottom: 1px solid var(--border);
-}
-
-.install-tabs .tab > [role='tab'] {
-  padding: 0.5rem 1.25rem;
-  color: var(--muted-foreground);
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  box-shadow: 0 1px 0 var(--border);
-}
-
-.install-tabs .tab > [role='tab'][aria-selected='true'] {
-  color: var(--foreground);
-  box-shadow: 0 1px 0 var(--foreground);
-}
-
-.install-tabs .site-code-block {
-  --ec-brdWd: 1px;
-  --ec-brdCol: var(--border);
-  --ec-codePadBlk: 0.75rem;
-  --ec-codePadInl: 1rem;
 }
 
 .pele-diagram {

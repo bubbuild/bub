@@ -55,7 +55,16 @@ const tapeEntries: TapeEntry[] = [
 
 const entryCount = tapeEntries.filter((e) => e.kind === 'event').length;
 const anchorCount = tapeEntries.filter((e) => e.kind === 'anchor').length;
-const COL_COUNT = 5;
+const tapeColumns = [
+  { label: 'time', hideOnMobile: true },
+  { label: '', ariaLabel: 'kind', hideOnMobile: false },
+  { label: 'op', hideOnMobile: false },
+  { label: 'key', hideOnMobile: true },
+  { label: 'payload', hideOnMobile: false },
+] as const;
+const COL_COUNT = tapeColumns.length;
+const thBaseClass =
+  'border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40';
 ---
 
 <section class="relative py-20 md:py-28" data-reveal aria-label="Tape context model">
@@ -78,7 +87,8 @@ const COL_COUNT = 5;
                 class="tape-live-dot inline-block h-[6px] w-[6px] rounded-full bg-[var(--site-accent-live)] shadow-[0_0_6px_var(--site-accent-live-shadow)]"
                 aria-hidden="true"
               ></span>
-              <span class="tape-live-label font-mono text-[0.55rem] tracking-wider uppercase"
+              <span
+                class="font-mono text-[0.55rem] tracking-wider text-[var(--site-accent-live)] uppercase opacity-80"
                 >live</span
               >
             </div>
@@ -106,35 +116,13 @@ const COL_COUNT = 5;
               </colgroup>
               <thead>
                 <tr data-tape-header class="opacity-0">
-                  <th
+                  {tapeColumns.map((col) => <th
                     scope="col"
-                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40 max-sm:hidden"
+                    class:list={[thBaseClass, col.hideOnMobile && 'max-sm:hidden']}
+                    aria-label={'ariaLabel' in col ? col.ariaLabel : undefined}
                   >
-                    time
-                  </th>
-                  <th
-                    scope="col"
-                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40"
-                    aria-label="kind"
-                  ></th>
-                  <th
-                    scope="col"
-                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40"
-                  >
-                    op
-                  </th>
-                  <th
-                    scope="col"
-                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40 max-sm:hidden"
-                  >
-                    key
-                  </th>
-                  <th
-                    scope="col"
-                    class="border-b border-border px-[0.65rem] py-2 text-left text-[0.5rem] font-medium tracking-[0.1em] whitespace-nowrap text-muted-foreground uppercase opacity-40"
-                  >
-                    payload
-                  </th>
+                    {col.label}
+                  </th>)}
                 </tr>
               </thead>
               <tbody>
@@ -313,18 +301,11 @@ const COL_COUNT = 5;
   .tape-cursor-line {
     animation-play-state: paused;
   }
-  .tape-live-dot {
-    box-shadow: 0 0 6px var(--site-accent-live-shadow);
-  }
   [data-tape-running] .tape-live-dot {
     animation: live-pulse 2s ease-in-out infinite;
   }
   [data-tape-running] .tape-cursor-line {
     animation: cursor-blink 1s ease-in-out infinite;
-  }
-  .tape-live-label {
-    color: var(--site-accent-live);
-    opacity: 0.8;
   }
 
   @keyframes live-pulse {
@@ -368,214 +349,214 @@ const COL_COUNT = 5;
 </style>
 
 <script>
-  import { animate, stagger, inView } from 'motion';
+  import { animate, stagger } from 'motion';
+  import { mountViewportLoop } from '@/lib/viewport-loop';
 
-  type TapeAnimationWindow = Window & {
-    __bubTapeAnimationCleanup?: () => void;
-    __bubTapeAnimationPageLoadBound?: boolean;
-  };
+  mountViewportLoop('[data-tape-viz]', {
+    margin: '-20% 0px -20% 0px',
+    setup: (viz) => {
+      const header = viz.querySelector('[data-tape-header]') as HTMLElement | null;
+      const rows = Array.from(viz.querySelectorAll('[data-tape-row]')) as HTMLElement[];
+      const scan = viz.querySelector('[data-tape-scan]') as HTMLElement | null;
+      const viewEl = viz.querySelector('[data-tape-view]') as HTMLElement | null;
+      const cursor = viz.querySelector('[data-tape-cursor]') as HTMLElement | null;
 
-  function initTapeAnimation() {
-    const tapeAnimationWindow = window as TapeAnimationWindow;
-    tapeAnimationWindow.__bubTapeAnimationCleanup?.();
-    tapeAnimationWindow.__bubTapeAnimationCleanup = undefined;
+      if (!rows.length) return;
 
-    const viz = document.querySelector('[data-tape-viz]');
-    if (!viz) return;
+      const GAP = 0.15;
+      const BASE = 0.15;
+      const ENTRANCE_END = BASE + rows.length * GAP + 0.4;
+      const HOLD = 3.5;
+      const FADE = 0.45;
+      const PAUSE = 1;
 
-    const header = viz.querySelector('[data-tape-header]') as HTMLElement | null;
-    const rows = Array.from(viz.querySelectorAll('[data-tape-row]')) as HTMLElement[];
-    const scan = viz.querySelector('[data-tape-scan]') as HTMLElement | null;
-    const viewEl = viz.querySelector('[data-tape-view]') as HTMLElement | null;
-    const cursor = viz.querySelector('[data-tape-cursor]') as HTMLElement | null;
+      let active = false;
+      let timers: number[] = [];
+      let controls: Array<{ stop: () => void }> = [];
 
-    if (!rows.length) return;
-
-    const GAP = 0.15;
-    const BASE = 0.15;
-    const ENTRANCE_END = BASE + rows.length * GAP + 0.4;
-    const HOLD = 3.5;
-    const FADE = 0.45;
-    const PAUSE = 1;
-
-    let active = false;
-    let timers: number[] = [];
-    let controls: Array<{ stop: () => void }> = [];
-
-    function setRunning(running: boolean) {
-      viz!.toggleAttribute('data-tape-running', running);
-    }
-
-    function sched(fn: () => void, ms: number) {
-      timers.push(
-        window.setTimeout(() => {
-          if (active) fn();
-        }, ms),
-      );
-    }
-
-    function runAnimation(
-      target: Parameters<typeof animate>[0],
-      keyframes: Parameters<typeof animate>[1],
-      options: Parameters<typeof animate>[2],
-    ) {
-      const control = animate(target, keyframes, options);
-      controls.push(control);
-      return control;
-    }
-
-    function stopAnimations() {
-      controls.forEach((control) => control.stop());
-      controls = [];
-    }
-
-    function clearTimers() {
-      timers.forEach(clearTimeout);
-      timers = [];
-    }
-
-    function reset() {
-      stopAnimations();
-      setRunning(false);
-      if (header) header.style.opacity = '0';
-      rows.forEach((r) => {
-        r.style.opacity = '0';
-        r.style.transform = 'translateY(8px)';
-        r.classList.remove('tape-row-superseded', 'tape-row-highlight', 'tape-anchor-glow');
-      });
-      if (viewEl) {
-        viewEl.style.opacity = '0';
-        viewEl.style.transform = 'translateY(6px)';
+      function setRunning(running: boolean) {
+        viz.toggleAttribute('data-tape-running', running);
       }
-      if (cursor) cursor.style.opacity = '0';
-      if (scan) {
-        scan.style.opacity = '0';
-        scan.style.transform = 'translateY(0)';
-      }
-    }
 
-    function cycle() {
-      if (!active) return;
-      clearTimers();
-      reset();
-      setRunning(true);
-
-      // ─ Phase 1: header
-      sched(() => {
-        if (header) runAnimation(header, { opacity: [0, 1] }, { duration: 0.3, ease: 'easeOut' });
-      }, 60);
-
-      // ─ Phase 2: staggered rows
-      sched(() => {
-        runAnimation(
-          rows,
-          { opacity: [0, 1], y: [10, 0] },
-          { delay: stagger(GAP, { startDelay: BASE }), duration: 0.4, ease: [0.22, 1, 0.36, 1] },
+      function sched(fn: () => void, ms: number) {
+        timers.push(
+          window.setTimeout(() => {
+            if (active) fn();
+          }, ms),
         );
-      }, 80);
+      }
 
-      // ─ Phase 3: per-row effects
-      rows.forEach((row, i) => {
-        const ms = (BASE + i * GAP) * 1000 + 80;
+      function runAnimation(
+        target: Parameters<typeof animate>[0],
+        keyframes: Parameters<typeof animate>[1],
+        options: Parameters<typeof animate>[2],
+      ) {
+        const control = animate(target, keyframes, options);
+        controls.push(control);
+        return control;
+      }
 
-        if (row.dataset.kind === 'anchor') {
-          sched(() => {
-            const badge = row.querySelector('.tape-anchor-badge') as HTMLElement | null;
-            if (badge) {
-              runAnimation(
-                badge,
-                { scale: [0.85, 1.05, 1] },
-                { duration: 0.55, ease: [0.22, 1, 0.36, 1] },
-              );
-              row.classList.add('tape-anchor-glow');
-              sched(() => row.classList.remove('tape-anchor-glow'), 1500);
-            }
-          }, ms);
+      function stopAnimations() {
+        controls.forEach((control) => control.stop());
+        controls = [];
+      }
+
+      function clearTimers() {
+        timers.forEach(clearTimeout);
+        timers = [];
+      }
+
+      function reset() {
+        stopAnimations();
+        setRunning(false);
+        if (header) header.style.opacity = '0';
+        rows.forEach((r) => {
+          r.style.opacity = '0';
+          r.style.transform = 'translateY(8px)';
+          r.classList.remove('tape-row-superseded', 'tape-row-highlight', 'tape-anchor-glow');
+        });
+        if (viewEl) {
+          viewEl.style.opacity = '0';
+          viewEl.style.transform = 'translateY(6px)';
         }
-
-        if (row.dataset.corrects) {
-          sched(() => {
-            const key = row.dataset.corrects!;
-            const superseded = viz!.querySelector(`[data-key="${key}"]`) as HTMLElement | null;
-            if (superseded) superseded.classList.add('tape-row-superseded');
-            row.classList.add('tape-row-highlight');
-            sched(() => row.classList.remove('tape-row-highlight'), 1400);
-          }, ms + 200);
+        if (cursor) cursor.style.opacity = '0';
+        if (scan) {
+          scan.style.opacity = '0';
+          scan.style.transform = 'translateY(0)';
         }
-      });
+      }
 
-      // ─ Phase 4: scan line
-      sched(
-        () => {
-          const parent = scan?.parentElement;
-          if (!scan || !parent) return;
-          const h = parent.scrollHeight;
+      function showStatic() {
+        active = false;
+        clearTimers();
+        stopAnimations();
+        setRunning(false);
+        if (header) header.style.opacity = '1';
+        rows.forEach((r) => {
+          r.style.opacity = '1';
+          r.style.transform = 'none';
+          r.classList.remove('tape-row-highlight', 'tape-anchor-glow');
+          const key = r.dataset.corrects;
+          if (key) {
+            viz.querySelector(`[data-key="${key}"]`)?.classList.add('tape-row-superseded');
+          }
+        });
+        if (viewEl) {
+          viewEl.style.opacity = '1';
+          viewEl.style.transform = 'none';
+        }
+        if (cursor) cursor.style.opacity = '0';
+        if (scan) scan.style.opacity = '0';
+      }
+
+      function cycle() {
+        if (!active) return;
+        clearTimers();
+        reset();
+        setRunning(true);
+
+        // ─ Phase 1: header
+        sched(() => {
+          if (header) runAnimation(header, { opacity: [0, 1] }, { duration: 0.3, ease: 'easeOut' });
+        }, 60);
+
+        // ─ Phase 2: staggered rows
+        sched(() => {
           runAnimation(
-            scan,
-            { opacity: [0, 0.7, 0.7, 0], y: [0, 0, h, h] },
-            { duration: 1.3, ease: [0.4, 0, 0.2, 1] },
+            rows,
+            { opacity: [0, 1], y: [10, 0] },
+            { delay: stagger(GAP, { startDelay: BASE }), duration: 0.4, ease: [0.22, 1, 0.36, 1] },
           );
-        },
-        (ENTRANCE_END + 0.15) * 1000,
-      );
+        }, 80);
 
-      // ─ Phase 5: cursor
-      sched(
-        () => {
-          if (cursor) runAnimation(cursor, { opacity: [0, 1] }, { duration: 0.4, ease: 'easeOut' });
-        },
-        (ENTRANCE_END + 0.5) * 1000,
-      );
+        // ─ Phase 3: per-row effects
+        rows.forEach((row, i) => {
+          const ms = (BASE + i * GAP) * 1000 + 80;
 
-      // ─ Phase 6: view assembly
-      sched(
-        () => {
-          if (viewEl)
+          if (row.dataset.kind === 'anchor') {
+            sched(() => {
+              const badge = row.querySelector('.tape-anchor-badge') as HTMLElement | null;
+              if (badge) {
+                runAnimation(
+                  badge,
+                  { scale: [0.85, 1.05, 1] },
+                  { duration: 0.55, ease: [0.22, 1, 0.36, 1] },
+                );
+                row.classList.add('tape-anchor-glow');
+                sched(() => row.classList.remove('tape-anchor-glow'), 1500);
+              }
+            }, ms);
+          }
+
+          if (row.dataset.corrects) {
+            sched(() => {
+              const key = row.dataset.corrects!;
+              const superseded = viz.querySelector(`[data-key="${key}"]`) as HTMLElement | null;
+              if (superseded) superseded.classList.add('tape-row-superseded');
+              row.classList.add('tape-row-highlight');
+              sched(() => row.classList.remove('tape-row-highlight'), 1400);
+            }, ms + 200);
+          }
+        });
+
+        // ─ Phase 4: scan line
+        sched(
+          () => {
+            const parent = scan?.parentElement;
+            if (!scan || !parent) return;
+            const h = parent.scrollHeight;
             runAnimation(
-              viewEl,
-              { opacity: [0, 1], y: [6, 0] },
-              { duration: 0.5, ease: [0.22, 1, 0.36, 1] },
+              scan,
+              { opacity: [0, 0.7, 0.7, 0], y: [0, 0, h, h] },
+              { duration: 1.3, ease: [0.4, 0, 0.2, 1] },
             );
+          },
+          (ENTRANCE_END + 0.15) * 1000,
+        );
+
+        // ─ Phase 5: cursor
+        sched(
+          () => {
+            if (cursor)
+              runAnimation(cursor, { opacity: [0, 1] }, { duration: 0.4, ease: 'easeOut' });
+          },
+          (ENTRANCE_END + 0.5) * 1000,
+        );
+
+        // ─ Phase 6: view assembly
+        sched(
+          () => {
+            if (viewEl)
+              runAnimation(
+                viewEl,
+                { opacity: [0, 1], y: [6, 0] },
+                { duration: 0.5, ease: [0.22, 1, 0.36, 1] },
+              );
+          },
+          (ENTRANCE_END + 1.2) * 1000,
+        );
+
+        // ─ Phase 7: hold → fade out → loop
+        const fadeAt = (ENTRANCE_END + 1.8 + HOLD) * 1000;
+        sched(() => {
+          const all = [header, ...rows, viewEl, cursor].filter(Boolean) as HTMLElement[];
+          runAnimation(all, { opacity: 0 }, { duration: FADE, ease: 'easeIn' });
+          sched(() => cycle(), (FADE + PAUSE) * 1000);
+        }, fadeAt);
+      }
+
+      return {
+        start: () => {
+          active = true;
+          cycle();
         },
-        (ENTRANCE_END + 1.2) * 1000,
-      );
-
-      // ─ Phase 7: hold → fade out → loop
-      const fadeAt = (ENTRANCE_END + 1.8 + HOLD) * 1000;
-      sched(() => {
-        const all = [header, ...rows, viewEl, cursor].filter(Boolean) as HTMLElement[];
-        runAnimation(all, { opacity: 0 }, { duration: FADE, ease: 'easeIn' });
-        sched(() => cycle(), (FADE + PAUSE) * 1000);
-      }, fadeAt);
-    }
-
-    const stopInView = inView(
-      viz,
-      () => {
-        active = true;
-        cycle();
-        return () => {
+        stop: () => {
           active = false;
           clearTimers();
           reset();
-        };
-      },
-      { margin: '-20% 0px -20% 0px' },
-    );
-
-    tapeAnimationWindow.__bubTapeAnimationCleanup = () => {
-      stopInView();
-      active = false;
-      clearTimers();
-      reset();
-    };
-  }
-
-  const tapeAnimationWindow = window as TapeAnimationWindow;
-
-  initTapeAnimation();
-  if (!tapeAnimationWindow.__bubTapeAnimationPageLoadBound) {
-    document.addEventListener('astro:page-load', initTapeAnimation);
-    tapeAnimationWindow.__bubTapeAnimationPageLoadBound = true;
-  }
+        },
+        showStatic,
+      };
+    },
+  });
 </script>

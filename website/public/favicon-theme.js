@@ -1,6 +1,10 @@
 (() => {
   const root = document.documentElement;
-  const systemTheme = window.matchMedia('(prefers-color-scheme: dark)');
+  const systemLight = window.matchMedia('(prefers-color-scheme: light)');
+  const themeColors = {
+    light: '#ffffff',
+    dark: '#0a0a0a',
+  };
 
   const getTheme = () => {
     const documentTheme = root.dataset.theme;
@@ -17,20 +21,30 @@
       // Storage can be unavailable in privacy-restricted browser contexts.
     }
 
-    return systemTheme.matches ? 'dark' : 'light';
+    return systemLight.matches ? 'light' : 'dark';
   };
 
-  const updateFavicon = () => {
+  const syncThemeChrome = () => {
     const theme = getTheme();
     for (const icon of document.querySelectorAll('[data-favicon-theme]')) {
       icon.media = icon.dataset.faviconTheme === theme ? 'all' : 'not all';
     }
+
+    const themeColorMetas = document.querySelectorAll('meta[name="theme-color"]');
+    if (themeColorMetas.length > 0) {
+      const primary = themeColorMetas[0];
+      primary.removeAttribute('media');
+      primary.setAttribute('content', themeColors[theme]);
+      for (let i = 1; i < themeColorMetas.length; i += 1) {
+        themeColorMetas[i].remove();
+      }
+    }
   };
 
-  updateFavicon();
-  new MutationObserver(updateFavicon).observe(root, {
+  syncThemeChrome();
+  new MutationObserver(syncThemeChrome).observe(root, {
     attributes: true,
-    attributeFilter: ['class', 'data-theme'],
+    attributeFilter: ['data-theme'],
   });
-  systemTheme.addEventListener('change', updateFavicon);
+  systemLight.addEventListener('change', syncThemeChrome);
 })();

@@ -13,7 +13,7 @@ const { feature, wide = false, iconSize = wide ? 120 : 96 } = Astro.props;
 
 <div
   class:list={[
-    'feature-card group relative overflow-hidden bg-background p-5 transition-all duration-300 hover:bg-secondary/40 sm:p-8',
+    'group relative min-h-[140px] overflow-hidden bg-background p-5 transition-all duration-300 hover:bg-secondary/40 sm:min-h-[180px] sm:p-8',
     wide && 'col-span-1 lg:col-span-2',
   ]}
 >
@@ -33,14 +33,3 @@ const { feature, wide = false, iconSize = wide ? 120 : 96 } = Astro.props;
     <p class="text-[0.95rem] leading-relaxed text-muted-foreground">{feature.description}</p>
   </div>
 </div>
-
-<style>
-  .feature-card {
-    min-height: 140px;
-  }
-  @media (min-width: 640px) {
-    .feature-card {
-      min-height: 180px;
-    }
-  }
-</style>

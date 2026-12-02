@@ -43,7 +43,16 @@ export default defineConfig({
       weights: ['100 900'],
       styles: ['normal'],
       subsets: ['latin', 'latin-ext'],
-      fallbacks: ['system-ui', 'sans-serif'],
+      fallbacks: [
+        '-apple-system',
+        'BlinkMacSystemFont',
+        'Segoe UI',
+        'Roboto',
+        'Helvetica Neue',
+        'Noto Sans',
+        'Arial',
+        'sans-serif',
+      ],
     },
     {
       provider: fontProviders.fontsource(),
@@ -91,37 +100,6 @@ export default defineConfig({
       title: 'Bub',
       description: 'Build an agent in Python or customize the Bub application.',
       favicon: '/favicon.ico',
-      head: [
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'icon',
-            type: 'image/png',
-            href: '/favicon-light.png',
-            sizes: '64x64',
-            media: '(prefers-color-scheme: light)',
-            'data-favicon-theme': 'light',
-          },
-        },
-        {
-          tag: 'link',
-          attrs: {
-            rel: 'icon',
-            type: 'image/png',
-            href: '/favicon-dark.png',
-            sizes: '64x64',
-            media: '(prefers-color-scheme: dark)',
-            'data-favicon-theme': 'dark',
-          },
-        },
-        {
-          tag: 'script',
-          attrs: {
-            src: '/favicon-theme.js',
-            defer: true,
-          },
-        },
-      ],
       logo: {
         light: './src/assets/bub-logo.png',
         dark: './src/assets/bub-logo-dark.png',
@@ -129,6 +107,7 @@ export default defineConfig({
       },
       components: {
         Head: './src/components/StarlightHead.astro',
+        ThemeSelect: './src/components/ui/ThemeToggle.astro',
       },
       // Use the resolved file URL so Vite's module graph reliably
       // includes global.css on every Starlight docs page in dev mode.

@@ -3,10 +3,10 @@
 import '@/styles/site.css';
 import Footer from '@/components/Footer.astro';
 import NavBar from '@/components/NavBar.astro';
+import SiteHeadAssets from '@/components/SiteHeadAssets.astro';
 import Icon from '@/components/ui/Icon.astro';
 import { getLangFromUrl, getHtmlLang, getNavProps, useTranslations } from '@/i18n/utils';
 import { getRepoStats } from '@/lib/github';
-import { Font } from 'astro:assets';
 import { SITE_URL } from 'astro:env/client';
 
 interface Props {
@@ -57,29 +57,10 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <Font cssVariable="--font-outfit" preload />
-    <Font cssVariable="--font-jetbrains-mono" preload />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <SiteHeadAssets />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#252525" media="(prefers-color-scheme: dark)" />
-    <link rel="icon" href="/favicon.ico" sizes="any" />
-    <link
-      rel="icon"
-      type="image/png"
-      href="/favicon-light.png"
-      sizes="64x64"
-      media="(prefers-color-scheme: light)"
-      data-favicon-theme="light"
-    />
-    <link
-      rel="icon"
-      type="image/png"
-      href="/favicon-dark.png"
-      sizes="64x64"
-      media="(prefers-color-scheme: dark)"
-      data-favicon-theme="dark"
-    />
     {resolvedCanonicalUrl && <link rel="canonical" href={resolvedCanonicalUrl} />}
     {robots && <meta name="robots" content={robots} />}
     <meta property="og:locale" content={htmlLang} />
@@ -95,17 +76,6 @@ const ogImageUrl = new URL(ogImage, siteOrigin).href;
     <meta name="twitter:title" content={title} />
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImageUrl} />
-    <script is:inline>
-      (() => {
-        const stored = localStorage.getItem('starlight-theme');
-        const dark =
-          stored === 'dark' ||
-          (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        document.documentElement.classList.toggle('dark', dark);
-        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-      })();
-    </script>
-    <script is:inline src="/favicon-theme.js" defer></script>
     <slot name="head" />
   </head>
   <body class={bodyClass}>

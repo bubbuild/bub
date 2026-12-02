@@ -53,10 +53,13 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 
       <div class="hook-flow relative flex-1" data-hook-flow>
         <div
-          class="hook-flow-inner relative mx-auto"
+          class="relative mx-auto contain-layout"
           style={`aspect-ratio: ${VB_W} / ${VB_H}; max-width: 460px;`}
         >
-          <div class="hook-grid" aria-hidden="true"></div>
+          <div
+            class="hook-grid pointer-events-none absolute inset-0 opacity-[0.18]"
+            aria-hidden="true"
+          ></div>
 
           <svg
             class="absolute inset-0 h-full w-full"
@@ -81,7 +84,7 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
               </linearGradient>
             </defs>
 
-            <g class="hook-paths-desktop">
+            <g class="hook-paths-desktop hidden sm:block">
               <path
                 d={pathD}
                 stroke="url(#hook-track-fade)"
@@ -99,7 +102,7 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
               />
             </g>
 
-            <g class="hook-paths-mobile">
+            <g class="hook-paths-mobile block sm:hidden">
               <path
                 d={straightPathD}
                 stroke="url(#hook-track-fade)"
@@ -140,13 +143,23 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
             const yPct = (((FIRST_Y + i * SPACING) / VB_H) * 100).toFixed(2);
             const xPct = ((nodeCoords[i].x / VB_W) * 100).toFixed(2);
             return <div
-              class="hook-node absolute z-10"
+              class="hook-node group absolute z-10 max-sm:left-1/2!"
               data-hook-node={i}
               style={`top:${yPct}%;left:${xPct}%;transform:translate(-50%,-50%);`}
             >
-              <div class="hook-card">
-                <span class="hook-card-name">{stage.name}()</span>
-                <span class="hook-card-note">{stage.note}</span>
+              <div
+                class="hook-card relative flex flex-col gap-px bg-card px-3.5 py-[7px] text-center whitespace-nowrap shadow-[var(--site-shadow-card)]"
+              >
+                <span
+                  class="font-mono text-[0.7rem] leading-[1.3] font-semibold text-foreground transition-colors duration-[350ms] group-[.active]:text-primary"
+                >
+                  {stage.name}()
+                </span>
+                <span
+                  class="font-mono text-[0.55rem] leading-[1.3] text-muted-foreground opacity-60 transition-[opacity,color] duration-[350ms] group-[.active]:opacity-100"
+                >
+                  {stage.note}
+                </span>
               </div>
             </div>;
           })}
@@ -158,13 +171,9 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 
 <style>
   .hook-grid {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
     border-radius: calc(var(--radius) * 1.2);
     background-image: radial-gradient(circle, var(--site-grid-dot) 1px, transparent 1px);
     background-size: 18px 18px;
-    opacity: 0.18;
     /* Static layer only — masking a repainting subtree costs a re-composite per frame */
     -webkit-mask-image: linear-gradient(
       to bottom,
@@ -176,64 +185,11 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
     mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 93%, transparent 100%);
   }
 
-  /* Layout-only: cards are wider than the box, so paint containment would clip them */
-  .hook-flow-inner {
-    contain: layout;
-  }
-
   /* Hidden until JS activates the trail */
   .hook-trail {
     opacity: 0;
     stroke-dasharray: 0.14 0.86;
     stroke-dashoffset: 0.14;
-  }
-
-  /* :global — these selectors target SVG children */
-  :global(.hook-paths-mobile) {
-    display: none;
-  }
-  @media (max-width: 639px) {
-    :global(.hook-paths-desktop) {
-      display: none;
-    }
-    :global(.hook-paths-mobile) {
-      display: block;
-    }
-    .hook-node {
-      left: 50% !important;
-    }
-  }
-
-  .hook-card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding: 7px 14px;
-    background: var(--card);
-    white-space: nowrap;
-    box-shadow: var(--site-shadow-card);
-    text-align: center;
-  }
-
-  .hook-card-name {
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    font-weight: 600;
-    line-height: 1.3;
-    color: var(--foreground);
-    transition: color 0.35s ease;
-  }
-
-  .hook-card-note {
-    font-family: var(--font-mono);
-    font-size: 0.55rem;
-    line-height: 1.3;
-    color: var(--muted-foreground);
-    opacity: 0.6;
-    transition:
-      opacity 0.35s ease,
-      color 0.35s ease;
   }
 
   /* Ping stays on the card's own border — opacity only, no scale, no outer glow */
@@ -250,12 +206,6 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 
   .hook-node.active .hook-card::after {
     animation: ring-ping 2s ease-out forwards;
-  }
-  .hook-node.active .hook-card-name {
-    color: var(--primary);
-  }
-  .hook-node.active .hook-card-note {
-    opacity: 1;
   }
 
   @keyframes ring-ping {
@@ -275,12 +225,7 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 </style>
 
 <script>
-  import { inView } from 'motion';
-
-  type HookFlowWindow = Window & {
-    __bubHookFlowCleanup?: () => void;
-    __bubHookFlowPageLoadBound?: boolean;
-  };
+  import { mountViewportLoop } from '@/lib/viewport-loop';
 
   /* Must mirror the frontmatter layout constants */
   const RX = 296;
@@ -409,193 +354,143 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
     return samples;
   }
 
-  function initHookFlow() {
-    const hookFlowWindow = window as HookFlowWindow;
-    hookFlowWindow.__bubHookFlowCleanup?.();
-    hookFlowWindow.__bubHookFlowCleanup = undefined;
+  mountViewportLoop('[data-hook-flow]', {
+    margin: '-8% 0px',
+    setup: (root) => {
+      let stopAnim: (() => void) | null = null;
+      let activeIdx = -1;
+      let currentMobile: boolean | null = null;
 
-    const root = document.querySelector('[data-hook-flow]') as HTMLElement | null;
-    if (!root) return;
+      const nodeEls = Array.from(root.querySelectorAll('[data-hook-node]')) as HTMLElement[];
+      const dot = root.querySelector('[data-hook-dot]') as SVGCircleElement | null;
+      const dotTrail = root.querySelector('[data-hook-dot-trail]') as SVGCircleElement | null;
+      if (!dot || !nodeEls.length) return;
 
-    let stopAnim: (() => void) | null = null;
-    let rootInView = false;
-    let activeIdx = -1;
-    let currentMobile: boolean | null = null;
+      const mql = window.matchMedia('(max-width: 639px)');
 
-    const nodeEls = Array.from(root.querySelectorAll('[data-hook-node]')) as HTMLElement[];
-    const dot = root.querySelector('[data-hook-dot]') as SVGCircleElement | null;
-    const dotTrail = root.querySelector('[data-hook-dot-trail]') as SVGCircleElement | null;
-    if (!dot || !nodeEls.length) return;
-
-    const mql = window.matchMedia('(max-width: 639px)');
-    const reduceMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-    function stopAnimation() {
-      stopAnim?.();
-      stopAnim = null;
-      currentMobile = null;
-    }
-
-    function maybeStartAnimation() {
-      if (!rootInView || document.visibilityState === 'hidden' || reduceMotionMql.matches) return;
-      setupAnimation(mql.matches);
-    }
-
-    function setupAnimation(isMobile: boolean) {
-      if (isMobile === currentMobile) return;
-      currentMobile = isMobile;
-
-      stopAnim?.();
-      stopAnim = null;
-      activeIdx = -1;
-
-      const group = isMobile ? '.hook-paths-mobile' : '.hook-paths-desktop';
-      const svgPath = root!.querySelector(`${group} path:first-child`) as SVGPathElement | null;
-      const trail = root!.querySelector(
-        isMobile ? '[data-hook-trail-mobile]' : '[data-hook-trail]',
-      ) as SVGPathElement | null;
-
-      if (!svgPath || !trail) return;
-
-      const nodeCoords = nodeEls.map((el) => {
-        const idx = Number(el.dataset.hookNode);
-        return {
-          x: isMobile ? CX_MOBILE : idx % 2 === 0 ? RX : LX,
-          y: FIRST_Y + idx * SPACING,
-        };
-      });
-
-      const samples = getSamples(svgPath.getAttribute('d') ?? '', nodeCoords);
-
-      const cycleMs = CYCLE_DUR * 1000;
-      const loopMs = cycleMs + REPEAT_DELAY_MS;
-      const startedAt = performance.now();
-      let rafId = 0;
-
-      function setDotVisible(visible: boolean) {
-        const value = visible ? 'visible' : 'hidden';
-        dot!.style.visibility = value;
-        if (dotTrail) dotTrail.style.visibility = value;
+      function stopAnimation() {
+        stopAnim?.();
+        stopAnim = null;
+        currentMobile = null;
       }
 
-      function hideDot() {
-        dot!.style.opacity = '0';
-        if (dotTrail) dotTrail.style.opacity = '0';
-      }
+      function setupAnimation(isMobile: boolean) {
+        if (isMobile === currentMobile) return;
+        currentMobile = isMobile;
 
-      function highlightNode(idx: number) {
-        if (idx === activeIdx) return;
-        activeIdx = idx;
-        nodeEls.forEach((el, i) => el.classList.toggle('active', i === idx));
-      }
-
-      function paint(now: number) {
-        const elapsed = (now - startedAt) % loopMs;
-
-        if (elapsed > cycleMs) {
-          hideDot();
-          highlightNode(-1);
-          return;
-        }
-
-        const v = elapsed / cycleMs;
-        const sampleIndex = Math.min(
-          PATH_SAMPLE_COUNT,
-          Math.max(0, Math.round(v * PATH_SAMPLE_COUNT)),
-        );
-        const sample = samples[sampleIndex];
-
-        dot!.style.transform = `translate(${sample.x}px, ${sample.y}px)`;
-        dot!.style.opacity = String(sample.opacity);
-
-        if (dotTrail) {
-          const trailIndex = Math.max(0, sampleIndex - Math.round(TRAIL_LEAD * PATH_SAMPLE_COUNT));
-          const trailSample = samples[trailIndex];
-          dotTrail.style.transform = `translate(${trailSample.x}px, ${trailSample.y}px)`;
-          dotTrail.style.opacity = String(sample.opacity * 0.35);
-        }
-
-        trail!.style.strokeDashoffset = String(TRAIL_DASH - v);
-        trail!.style.opacity = String(sample.opacity * 0.35);
-        highlightNode(sample.nearest);
-      }
-
-      // rAF, not setInterval: vsync-aligned, and paused while the tab is hidden
-      function frame(now: number) {
-        rafId = requestAnimationFrame(frame);
-        paint(now);
-      }
-
-      setDotVisible(true);
-      trail.style.strokeDashoffset = String(TRAIL_DASH);
-      rafId = requestAnimationFrame(frame);
-
-      stopAnim = () => {
-        if (rafId) cancelAnimationFrame(rafId);
-        rafId = 0;
-        hideDot();
-        setDotVisible(false);
-        trail!.style.opacity = '0';
-        trail!.style.strokeDashoffset = String(TRAIL_DASH);
+        stopAnim?.();
+        stopAnim = null;
         activeIdx = -1;
-        nodeEls.forEach((el) => el.classList.remove('active'));
-      };
-    }
 
-    const handleMediaChange = () => {
-      const wasRunning = stopAnim !== null;
-      stopAnimation();
-      if (wasRunning) maybeStartAnimation();
-    };
+        const group = isMobile ? '.hook-paths-mobile' : '.hook-paths-desktop';
+        const svgPath = root.querySelector(`${group} path:first-child`) as SVGPathElement | null;
+        const trail = root.querySelector(
+          isMobile ? '[data-hook-trail-mobile]' : '[data-hook-trail]',
+        ) as SVGPathElement | null;
 
-    const handleMotionPreferenceChange = () => {
-      if (reduceMotionMql.matches) {
-        stopAnimation();
-      } else {
-        maybeStartAnimation();
-      }
-    };
+        if (!svgPath || !trail) return;
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'hidden') {
-        stopAnimation();
-      } else {
-        maybeStartAnimation();
-      }
-    };
+        const nodeCoords = nodeEls.map((el) => {
+          const idx = Number(el.dataset.hookNode);
+          return {
+            x: isMobile ? CX_MOBILE : idx % 2 === 0 ? RX : LX,
+            y: FIRST_Y + idx * SPACING,
+          };
+        });
 
-    mql.addEventListener('change', handleMediaChange);
-    reduceMotionMql.addEventListener('change', handleMotionPreferenceChange);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
+        const samples = getSamples(svgPath.getAttribute('d') ?? '', nodeCoords);
 
-    const stopInView = inView(
-      root,
-      () => {
-        rootInView = true;
-        maybeStartAnimation();
-        return () => {
-          rootInView = false;
-          stopAnimation();
+        const cycleMs = CYCLE_DUR * 1000;
+        const loopMs = cycleMs + REPEAT_DELAY_MS;
+        const startedAt = performance.now();
+        let rafId = 0;
+
+        function setDotVisible(visible: boolean) {
+          const value = visible ? 'visible' : 'hidden';
+          dot!.style.visibility = value;
+          if (dotTrail) dotTrail.style.visibility = value;
+        }
+
+        function hideDot() {
+          dot!.style.opacity = '0';
+          if (dotTrail) dotTrail.style.opacity = '0';
+        }
+
+        function highlightNode(idx: number) {
+          if (idx === activeIdx) return;
+          activeIdx = idx;
+          nodeEls.forEach((el, i) => el.classList.toggle('active', i === idx));
+        }
+
+        function paint(now: number) {
+          const elapsed = (now - startedAt) % loopMs;
+
+          if (elapsed > cycleMs) {
+            hideDot();
+            highlightNode(-1);
+            return;
+          }
+
+          const v = elapsed / cycleMs;
+          const sampleIndex = Math.min(
+            PATH_SAMPLE_COUNT,
+            Math.max(0, Math.round(v * PATH_SAMPLE_COUNT)),
+          );
+          const sample = samples[sampleIndex];
+
+          dot!.style.transform = `translate(${sample.x}px, ${sample.y}px)`;
+          dot!.style.opacity = String(sample.opacity);
+
+          if (dotTrail) {
+            const trailIndex = Math.max(
+              0,
+              sampleIndex - Math.round(TRAIL_LEAD * PATH_SAMPLE_COUNT),
+            );
+            const trailSample = samples[trailIndex];
+            dotTrail.style.transform = `translate(${trailSample.x}px, ${trailSample.y}px)`;
+            dotTrail.style.opacity = String(sample.opacity * 0.35);
+          }
+
+          trail!.style.strokeDashoffset = String(TRAIL_DASH - v);
+          trail!.style.opacity = String(sample.opacity * 0.35);
+          highlightNode(sample.nearest);
+        }
+
+        // rAF, not setInterval: vsync-aligned, and paused while the tab is hidden
+        function frame(now: number) {
+          rafId = requestAnimationFrame(frame);
+          paint(now);
+        }
+
+        setDotVisible(true);
+        trail.style.strokeDashoffset = String(TRAIL_DASH);
+        rafId = requestAnimationFrame(frame);
+
+        stopAnim = () => {
+          if (rafId) cancelAnimationFrame(rafId);
+          rafId = 0;
+          hideDot();
+          setDotVisible(false);
+          trail.style.opacity = '0';
+          trail.style.strokeDashoffset = String(TRAIL_DASH);
+          activeIdx = -1;
+          nodeEls.forEach((el) => el.classList.remove('active'));
         };
-      },
-      { margin: '-8% 0px' },
-    );
+      }
 
-    hookFlowWindow.__bubHookFlowCleanup = () => {
-      stopInView();
-      mql.removeEventListener('change', handleMediaChange);
-      reduceMotionMql.removeEventListener('change', handleMotionPreferenceChange);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      rootInView = false;
-      stopAnimation();
-    };
-  }
+      const handleMediaChange = () => {
+        const wasRunning = stopAnim !== null;
+        stopAnimation();
+        if (wasRunning) setupAnimation(mql.matches);
+      };
 
-  const hookFlowWindow = window as HookFlowWindow;
+      mql.addEventListener('change', handleMediaChange);
 
-  initHookFlow();
-  if (!hookFlowWindow.__bubHookFlowPageLoadBound) {
-    document.addEventListener('astro:page-load', initHookFlow);
-    hookFlowWindow.__bubHookFlowPageLoadBound = true;
-  }
+      return {
+        start: () => setupAnimation(mql.matches),
+        stop: stopAnimation,
+        destroy: () => mql.removeEventListener('change', handleMediaChange),
+      };
+    },
+  });
 </script>

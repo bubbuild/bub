@@ -1,0 +1,45 @@
+---
+/** Shared head assets (fonts, theme-color, adaptive favicons, and theme init) for both site pages and Starlight docs. */
+import { Font } from 'astro:assets';
+---
+
+<Font cssVariable="--font-outfit" preload />
+<Font cssVariable="--font-jetbrains-mono" preload />
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)" />
+<link
+  rel="icon"
+  type="image/png"
+  href="/favicon-light.png"
+  sizes="64x64"
+  media="(prefers-color-scheme: light)"
+  data-favicon-theme="light"
+/>
+<link
+  rel="icon"
+  type="image/png"
+  href="/favicon-dark.png"
+  sizes="64x64"
+  media="(prefers-color-scheme: dark)"
+  data-favicon-theme="dark"
+/>
+<script is:inline>
+  (() => {
+    let stored = null;
+    try {
+      stored = localStorage.getItem('starlight-theme');
+    } catch {
+      // Storage can be unavailable in privacy-restricted browser contexts.
+    }
+    const pref = stored === 'light' || stored === 'dark' ? stored : 'auto';
+    const resolved =
+      pref === 'auto'
+        ? window.matchMedia('(prefers-color-scheme: light)').matches
+          ? 'light'
+          : 'dark'
+        : pref;
+    document.documentElement.dataset.themePref = pref;
+    document.documentElement.dataset.theme = resolved;
+  })();
+</script>
+<script is:inline src="/favicon-theme.js" defer></script>

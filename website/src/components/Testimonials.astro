@@ -18,14 +18,18 @@ const { eyebrow, heading, testimonials }: Props = Astro.props;
 const accentSequence = [1, 3, 5, 2, 4, 3] as const;
 
 const columnConfigs: ColumnConfig[] = [
-  { className: 'testimonial-col min-w-0', directionClass: 'testimonial-col-up', offset: 0 },
   {
-    className: 'testimonial-col hidden sm:block',
+    className: 'testimonial-col min-w-0 overflow-hidden',
+    directionClass: 'testimonial-col-up',
+    offset: 0,
+  },
+  {
+    className: 'testimonial-col hidden overflow-hidden sm:block',
     directionClass: 'testimonial-col-down',
     offset: 2,
   },
   {
-    className: 'testimonial-col hidden lg:block',
+    className: 'testimonial-col hidden overflow-hidden lg:block',
     directionClass: 'testimonial-col-up-slow',
     offset: 4,
   },
@@ -68,9 +72,6 @@ const columns = columnConfigs.map((config, columnIndex) => ({
     -webkit-mask-image: linear-gradient(to bottom, transparent, black 15%, black 85%, transparent);
   }
 
-  .testimonial-col {
-    overflow: hidden;
-  }
   .testimonial-col > div {
     animation-timing-function: linear;
     animation-iteration-count: infinite;
@@ -119,72 +120,13 @@ const columns = columnConfigs.map((config, columnIndex) => ({
 </style>
 
 <script>
-  import { inView } from 'motion';
+  import { mountViewportLoop } from '@/lib/viewport-loop';
 
-  type TestimonialsWindow = Window & {
-    __bubTestimonialsCleanup?: () => void;
-    __bubTestimonialsPageLoadBound?: boolean;
-  };
-
-  function initTestimonialsViewport() {
-    const testimonialsWindow = window as TestimonialsWindow;
-    testimonialsWindow.__bubTestimonialsCleanup?.();
-    testimonialsWindow.__bubTestimonialsCleanup = undefined;
-
-    const wrapper = document.querySelector('[data-testimonials]') as HTMLElement | null;
-    if (!wrapper) return;
-
-    let wrapperInView = false;
-    const reduceMotionMql = window.matchMedia('(prefers-reduced-motion: reduce)');
-
-    function setPlaying(playing: boolean) {
-      wrapper!.toggleAttribute('data-testimonials-playing', playing);
-    }
-
-    function maybePlay() {
-      setPlaying(
-        wrapperInView && document.visibilityState !== 'hidden' && !reduceMotionMql.matches,
-      );
-    }
-
-    const handleMotionPreferenceChange = () => {
-      maybePlay();
-    };
-
-    const handleVisibilityChange = () => {
-      maybePlay();
-    };
-
-    reduceMotionMql.addEventListener('change', handleMotionPreferenceChange);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    const stopInView = inView(
-      wrapper,
-      () => {
-        wrapperInView = true;
-        maybePlay();
-        return () => {
-          wrapperInView = false;
-          setPlaying(false);
-        };
-      },
-      { margin: '-5% 0px' },
-    );
-
-    testimonialsWindow.__bubTestimonialsCleanup = () => {
-      stopInView();
-      reduceMotionMql.removeEventListener('change', handleMotionPreferenceChange);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      wrapperInView = false;
-      setPlaying(false);
-    };
-  }
-
-  const testimonialsWindow = window as TestimonialsWindow;
-
-  initTestimonialsViewport();
-  if (!testimonialsWindow.__bubTestimonialsPageLoadBound) {
-    document.addEventListener('astro:page-load', initTestimonialsViewport);
-    testimonialsWindow.__bubTestimonialsPageLoadBound = true;
-  }
+  mountViewportLoop('[data-testimonials]', {
+    margin: '-5% 0px',
+    setup: (wrapper) => ({
+      start: () => wrapper.toggleAttribute('data-testimonials-playing', true),
+      stop: () => wrapper.toggleAttribute('data-testimonials-playing', false),
+    }),
+  });
 </script>
