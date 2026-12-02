@@ -252,3 +252,17 @@ async def test_fork_reads_whole_parent_tape_only_when_an_unflushed_fork_added_an
 
         assert _names(await fork.search(fork.query().last_anchor())) == ["handoff", "before", "inside"]
         assert whole_tape_reads() == 1
+
+
+@pytest.mark.asyncio
+async def test_fork_reads_between_anchors_that_it_added_itself() -> None:
+    root = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), TapeContext()).scoped("test-tape")
+    await root.append_event("before", {})
+
+    async with root.fork_tape() as fork:
+        await fork.handoff(name="first")
+        await fork.append_event("inside", {})
+        await fork.handoff(name="second")
+        await fork.append_event("after", {})
+
+        assert _names(await fork.search(fork.query().between_anchors("first", "second"))) == ["handoff", "inside"]
