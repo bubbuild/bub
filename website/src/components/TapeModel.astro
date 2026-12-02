@@ -78,7 +78,8 @@ const COL_COUNT = 5;
                 class="tape-live-dot inline-block h-[6px] w-[6px] rounded-full bg-[var(--site-accent-live)] shadow-[0_0_6px_var(--site-accent-live-shadow)]"
                 aria-hidden="true"
               ></span>
-              <span class="tape-live-label font-mono text-[0.55rem] tracking-wider uppercase"
+              <span
+                class="font-mono text-[0.55rem] tracking-wider text-[var(--site-accent-live)] uppercase opacity-80"
                 >live</span
               >
             </div>
@@ -313,18 +314,11 @@ const COL_COUNT = 5;
   .tape-cursor-line {
     animation-play-state: paused;
   }
-  .tape-live-dot {
-    box-shadow: 0 0 6px var(--site-accent-live-shadow);
-  }
   [data-tape-running] .tape-live-dot {
     animation: live-pulse 2s ease-in-out infinite;
   }
   [data-tape-running] .tape-cursor-line {
     animation: cursor-blink 1s ease-in-out infinite;
-  }
-  .tape-live-label {
-    color: var(--site-accent-live);
-    opacity: 0.8;
   }
 
   @keyframes live-pulse {

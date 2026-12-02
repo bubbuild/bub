@@ -18,14 +18,18 @@ const { eyebrow, heading, testimonials }: Props = Astro.props;
 const accentSequence = [1, 3, 5, 2, 4, 3] as const;
 
 const columnConfigs: ColumnConfig[] = [
-  { className: 'testimonial-col min-w-0', directionClass: 'testimonial-col-up', offset: 0 },
   {
-    className: 'testimonial-col hidden sm:block',
+    className: 'testimonial-col min-w-0 overflow-hidden',
+    directionClass: 'testimonial-col-up',
+    offset: 0,
+  },
+  {
+    className: 'testimonial-col hidden overflow-hidden sm:block',
     directionClass: 'testimonial-col-down',
     offset: 2,
   },
   {
-    className: 'testimonial-col hidden lg:block',
+    className: 'testimonial-col hidden overflow-hidden lg:block',
     directionClass: 'testimonial-col-up-slow',
     offset: 4,
   },
@@ -68,9 +72,6 @@ const columns = columnConfigs.map((config, columnIndex) => ({
     -webkit-mask-image: linear-gradient(to bottom, transparent, black 15%, black 85%, transparent);
   }
 
-  .testimonial-col {
-    overflow: hidden;
-  }
   .testimonial-col > div {
     animation-timing-function: linear;
     animation-iteration-count: infinite;

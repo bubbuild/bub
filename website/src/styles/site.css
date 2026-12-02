@@ -2,8 +2,168 @@
  * Landing/blog Tailwind entry. Full Preflight lives here (not in global.css)
  * so Starlight markdown styles are not reset:
  * https://starlight.astro.build/guides/css-and-tailwind/#use-multiple-tailwind-configurations
+ *
+ * Site-only tokens (`--site-*`) and landing code/tab presentation live here so
+ * Starlight docs pages do not load unused site styles.
  */
 @layer base, starlight, theme, components, utilities;
 
 @import 'tailwindcss/preflight.css' layer(base);
 @import './global.css';
+
+:root {
+  --site-shadow-elevated: 0 8px 30px rgb(0 0 0 / 0.06), 0 2px 8px rgb(0 0 0 / 0.04);
+  --site-shadow-card: 0 1px 2px rgb(0 0 0 / 0.04), 0 2px 8px rgb(0 0 0 / 0.03);
+  --site-grid-dot: #999;
+  --site-accent-live: oklch(0.72 0.17 155);
+  --site-accent-live-shadow: oklch(0.72 0.17 155 / 0.5);
+  --site-accent-signal: oklch(0.7 0.15 250);
+  --site-accent-signal-soft: oklch(0.7 0.15 250 / 0.5);
+  --site-accent-signal-emphasis: oklch(0.7 0.15 250 / 0.4);
+  --site-accent-signal-rule: oklch(0.7 0.15 250 / 0.2);
+  --site-accent-signal-border: oklch(0.7 0.15 250 / 0.3);
+  --site-accent-signal-dashed: oklch(0.7 0.15 250 / 0.35);
+  --site-accent-signal-dashed-border: oklch(0.7 0.15 250 / 0.15);
+  --site-accent-signal-bg: oklch(0.7 0.15 250 / 0.06);
+  --site-accent-signal-bg-subtle: oklch(0.7 0.15 250 / 0.03);
+  --site-accent-signal-bg-strong: oklch(0.7 0.15 250 / 0.1);
+  --site-accent-signal-shadow: oklch(0.7 0.15 250 / 0.25);
+  --site-accent-warm: oklch(0.72 0.17 78);
+  --site-accent-warm-shadow: rgb(255 196 82 / 0.35);
+  --site-accent-warm-shadow-idle: rgb(255 196 82 / 0);
+  --site-hook-ping-ring: oklch(0.55 0.06 260 / 0.2);
+  --site-hook-ping-glow: oklch(0.55 0.06 260 / 0.15);
+
+  --site-testimonial-1: oklch(0.62 0.04 40);
+  --site-testimonial-2: oklch(0.58 0.03 185);
+  --site-testimonial-3: oklch(0.48 0.025 227);
+  --site-testimonial-4: oklch(0.7 0.04 84);
+  --site-testimonial-5: oklch(0.66 0.04 70);
+
+  --site-ambient-1: oklch(0.88 0.025 250 / 0.5);
+  --site-ambient-2: oklch(0.9 0.02 78 / 0.4);
+  --site-ambient-3: oklch(0.87 0.018 155 / 0.35);
+}
+
+[data-theme='dark'] {
+  --site-shadow-elevated:
+    0 8px 30px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.25), 0 0 0 1px rgb(255 255 255 / 0.04);
+  --site-shadow-card: 0 1px 2px rgb(0 0 0 / 0.25), 0 2px 8px rgb(0 0 0 / 0.18);
+  --site-grid-dot: #555;
+
+  --site-testimonial-1: oklch(0.55 0.04 40);
+  --site-testimonial-2: oklch(0.52 0.03 185);
+  --site-testimonial-3: oklch(0.42 0.025 227);
+  --site-testimonial-4: oklch(0.6 0.04 84);
+  --site-testimonial-5: oklch(0.58 0.04 70);
+
+  --site-ambient-1: oklch(0.22 0.03 250 / 0.5);
+  --site-ambient-2: oklch(0.25 0.025 78 / 0.4);
+  --site-ambient-3: oklch(0.2 0.02 155 / 0.35);
+}
+
+/* Landing Expressive Code presentation. */
+.site-code-block {
+  --ec-brdWd: 0px;
+  --ec-brdRad: 0px;
+  --ec-codeBg: var(--card);
+  --ec-frm-edBg: var(--card);
+  --ec-frm-edTabBarBg: var(--secondary);
+  --ec-frm-edTabBarBrdCol: var(--border);
+  --ec-frm-edTabBarBrdBtmCol: var(--border);
+  --ec-frm-edActTabBg: var(--card);
+  --ec-frm-edActTabFg: var(--muted-foreground);
+  --ec-frm-edActTabIndTopCol: transparent;
+  --ec-frm-edActTabIndBtmCol: transparent;
+  --ec-frm-inlBtnFg: var(--muted-foreground);
+  --ec-frm-inlBtnBg: var(--ec-frm-inlBtnFg);
+  --ec-frm-inlBtnBrd: var(--ec-frm-inlBtnFg);
+  --ec-codeFontFml: var(--font-mono);
+  --ec-codeFontSize: 0.78rem;
+  --ec-codeLineHt: 1.7;
+  --ec-codePadBlk: 1rem;
+  --ec-codePadInl: 1.25rem;
+  --ec-uiFontFml: var(--font-mono);
+  --ec-uiFontSize: 0.78rem;
+  --ec-uiPadBlk: 0.4rem;
+  --ec-uiPadInl: 1rem;
+  margin: 0;
+}
+
+.site-code-block pre > code {
+  padding: var(--ec-codePadBlk) 0;
+  font-size: var(--ec-codeFontSize);
+  line-height: var(--ec-codeLineHt);
+}
+
+.site-code-block .ec-line .code {
+  padding-inline-start: calc(var(--ecIndent, 0ch) + var(--ec-codePadInl) - var(--ecGtrBrdWd));
+  padding-inline-end: var(--ec-codePadInl);
+}
+
+.site-code-block .frame.has-title:not(.is-terminal) .title {
+  padding: calc(var(--ec-uiPadBlk) + var(--ec-frm-edActTabIndHt)) var(--ec-uiPadInl);
+}
+
+.site-code-block .copy button {
+  border-radius: 0.2rem;
+  background: var(--ec-codeBg);
+  opacity: 0.75;
+}
+
+.site-code-block .copy button > div {
+  background: var(--ec-frm-inlBtnBg);
+}
+
+.site-code-block .copy button::before {
+  border: var(--ec-brdWd) solid var(--ec-frm-inlBtnBrd);
+}
+
+.site-code-block .copy button::after {
+  margin: 0.475rem;
+}
+
+@media (hover: hover) {
+  .site-code-block .copy button {
+    opacity: 0;
+  }
+
+  .site-code-block .frame:hover .copy button:not(:hover),
+  .site-code-block .frame:focus-within :focus-visible ~ .copy button:not(:hover),
+  .site-code-block .frame .copy .feedback.show ~ button:not(:hover) {
+    opacity: 0.75;
+  }
+}
+
+.site-code-block .copy button:hover,
+.site-code-block .copy button:focus-visible {
+  opacity: 1;
+}
+
+.site-code-block--no-copy .copy {
+  display: none;
+}
+
+.install-tabs [role='tablist'] {
+  border-bottom: 1px solid var(--border);
+}
+
+.install-tabs .tab > [role='tab'] {
+  padding: 0.5rem 1.25rem;
+  color: var(--muted-foreground);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  box-shadow: 0 1px 0 var(--border);
+}
+
+.install-tabs .tab > [role='tab'][aria-selected='true'] {
+  color: var(--foreground);
+  box-shadow: 0 1px 0 var(--foreground);
+}
+
+.install-tabs .site-code-block {
+  --ec-brdWd: 1px;
+  --ec-brdCol: var(--border);
+  --ec-codePadBlk: 0.75rem;
+  --ec-codePadInl: 1rem;
+}

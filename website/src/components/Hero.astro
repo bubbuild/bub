@@ -86,7 +86,7 @@ class MyPlugin:
 
       <!-- Right: code editor -->
       <div
-        class="hero-terminal min-w-0 overflow-hidden border border-border shadow-[var(--site-shadow-elevated)]"
+        class="min-w-0 overflow-hidden border border-border bg-card shadow-[var(--site-shadow-elevated)] lg:mt-[4.75rem]"
       >
         <Code
           code={exampleCode}
@@ -99,15 +99,3 @@ class MyPlugin:
     </div>
   </div>
 </section>
-
-<style>
-  .hero-terminal {
-    background: var(--card);
-  }
-
-  @media (min-width: 64rem) {
-    .hero-terminal {
-      margin-top: 4.75rem;
-    }
-  }
-</style>

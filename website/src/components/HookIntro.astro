@@ -53,10 +53,13 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 
       <div class="hook-flow relative flex-1" data-hook-flow>
         <div
-          class="hook-flow-inner relative mx-auto"
+          class="relative mx-auto contain-layout"
           style={`aspect-ratio: ${VB_W} / ${VB_H}; max-width: 460px;`}
         >
-          <div class="hook-grid" aria-hidden="true"></div>
+          <div
+            class="hook-grid pointer-events-none absolute inset-0 opacity-[0.18]"
+            aria-hidden="true"
+          ></div>
 
           <svg
             class="absolute inset-0 h-full w-full"
@@ -81,7 +84,7 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
               </linearGradient>
             </defs>
 
-            <g class="hook-paths-desktop">
+            <g class="hook-paths-desktop hidden sm:block">
               <path
                 d={pathD}
                 stroke="url(#hook-track-fade)"
@@ -99,7 +102,7 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
               />
             </g>
 
-            <g class="hook-paths-mobile">
+            <g class="hook-paths-mobile block sm:hidden">
               <path
                 d={straightPathD}
                 stroke="url(#hook-track-fade)"
@@ -140,13 +143,23 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
             const yPct = (((FIRST_Y + i * SPACING) / VB_H) * 100).toFixed(2);
             const xPct = ((nodeCoords[i].x / VB_W) * 100).toFixed(2);
             return <div
-              class="hook-node absolute z-10"
+              class="hook-node group absolute z-10 max-sm:left-1/2!"
               data-hook-node={i}
               style={`top:${yPct}%;left:${xPct}%;transform:translate(-50%,-50%);`}
             >
-              <div class="hook-card">
-                <span class="hook-card-name">{stage.name}()</span>
-                <span class="hook-card-note">{stage.note}</span>
+              <div
+                class="hook-card relative flex flex-col gap-px bg-card px-3.5 py-[7px] text-center whitespace-nowrap shadow-[var(--site-shadow-card)]"
+              >
+                <span
+                  class="font-mono text-[0.7rem] leading-[1.3] font-semibold text-foreground transition-colors duration-[350ms] group-[.active]:text-primary"
+                >
+                  {stage.name}()
+                </span>
+                <span
+                  class="font-mono text-[0.55rem] leading-[1.3] text-muted-foreground opacity-60 transition-[opacity,color] duration-[350ms] group-[.active]:opacity-100"
+                >
+                  {stage.note}
+                </span>
               </div>
             </div>;
           })}
@@ -158,13 +171,9 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 
 <style>
   .hook-grid {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
     border-radius: calc(var(--radius) * 1.2);
     background-image: radial-gradient(circle, var(--site-grid-dot) 1px, transparent 1px);
     background-size: 18px 18px;
-    opacity: 0.18;
     /* Static layer only — masking a repainting subtree costs a re-composite per frame */
     -webkit-mask-image: linear-gradient(
       to bottom,
@@ -176,64 +185,11 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
     mask-image: linear-gradient(to bottom, transparent 0%, black 7%, black 93%, transparent 100%);
   }
 
-  /* Layout-only: cards are wider than the box, so paint containment would clip them */
-  .hook-flow-inner {
-    contain: layout;
-  }
-
   /* Hidden until JS activates the trail */
   .hook-trail {
     opacity: 0;
     stroke-dasharray: 0.14 0.86;
     stroke-dashoffset: 0.14;
-  }
-
-  /* :global — these selectors target SVG children */
-  :global(.hook-paths-mobile) {
-    display: none;
-  }
-  @media (max-width: 639px) {
-    :global(.hook-paths-desktop) {
-      display: none;
-    }
-    :global(.hook-paths-mobile) {
-      display: block;
-    }
-    .hook-node {
-      left: 50% !important;
-    }
-  }
-
-  .hook-card {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    padding: 7px 14px;
-    background: var(--card);
-    white-space: nowrap;
-    box-shadow: var(--site-shadow-card);
-    text-align: center;
-  }
-
-  .hook-card-name {
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    font-weight: 600;
-    line-height: 1.3;
-    color: var(--foreground);
-    transition: color 0.35s ease;
-  }
-
-  .hook-card-note {
-    font-family: var(--font-mono);
-    font-size: 0.55rem;
-    line-height: 1.3;
-    color: var(--muted-foreground);
-    opacity: 0.6;
-    transition:
-      opacity 0.35s ease,
-      color 0.35s ease;
   }
 
   /* Ping stays on the card's own border — opacity only, no scale, no outer glow */
@@ -250,12 +206,6 @@ const straightPathD = `M ${CX} ${-44} L ${CX} ${VB_H + 44}`;
 
   .hook-node.active .hook-card::after {
     animation: ring-ping 2s ease-out forwards;
-  }
-  .hook-node.active .hook-card-name {
-    color: var(--primary);
-  }
-  .hook-node.active .hook-card-note {
-    opacity: 1;
   }
 
   @keyframes ring-ping {
