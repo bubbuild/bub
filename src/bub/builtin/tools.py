@@ -363,16 +363,11 @@ async def fs_edit(path: str, old: str, new: str, start: int = 0, *, context: Too
     environment = environment_from_state(context.state)
     resolved_path = environment.resolve_path(path)
     text = await environment.read_text(resolved_path)
-    lines = text.splitlines()
-    prev, to_replace = "\n".join(lines[:start]), "\n".join(lines[start:])
+    lines = text.splitlines(keepends=True)
+    prefix, to_replace = "".join(lines[:start]), "".join(lines[start:])
     if old not in to_replace:
         raise ValueError(f"'{old}' not found in {resolved_path} from line {start}")
-    replaced = to_replace.replace(old, new)
-    if start > 0:
-        replaced = prev + "\n" + replaced
-    if text.endswith(("\n", "\r")):
-        replaced += "\n"
-    await environment.write_text(resolved_path, replaced)
+    await environment.write_text(resolved_path, prefix + to_replace.replace(old, new))
     return f"edited: {resolved_path}"
 
 
