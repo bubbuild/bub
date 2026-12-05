@@ -94,6 +94,17 @@ async def test_fs_edit_preserves_trailing_newline(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_fs_edit_matches_an_old_block_with_the_final_newline(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    path = tmp_path / "a.py"
+    path.write_text("y = 2\ny = 2\n", encoding="utf-8")
+
+    await builtin_tools.fs_edit.run(path="a.py", old="y = 2\n", new="y = 3", start=1, context=context)
+
+    assert path.read_text(encoding="utf-8") == "y = 2\ny = 3"
+
+
+@pytest.mark.asyncio
 async def test_fs_edit_preserves_leading_blank_line_when_start_is_one(tmp_path: Path) -> None:
     environment = MemoryEnvironment()
     context = _context(tmp_path, environment)
