@@ -9,6 +9,9 @@ minimumReleaseAge: 4320
 overrides:
   # https://github.com/advisories/GHSA-px8p-9vwx-vf98
   satori>fflate: ^0.7.5
+  # https://github.com/advisories/GHSA-37g9-w4hg-h9qr
+  '@cloudflare/vite-plugin>ws': ^8.23.1
+  miniflare>ws: ^8.23.1
 
 # Packages that are not listed here keep their install scripts disabled.
 allowBuilds:
