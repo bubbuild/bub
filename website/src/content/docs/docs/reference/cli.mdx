@@ -183,19 +183,20 @@ Supported package spec formats:
 | `package` | PyPI package name |
 | `package@ref` | The `packages/package` subdirectory of [`bub-contrib`](https://github.com/bubbuild/bub-contrib), pinned to branch or tag `ref` |
 | `owner/repo` | `https://github.com/owner/repo.git` |
+| `owner/repo@ref` | `https://github.com/owner/repo.git@ref` |
 | `https://github.com/owner/repo.git@ref` | Git repository URL pinned to `ref` |
 | `git@...` or `https://...` | Prefixed with `git+` and passed to `uv` |
 
 `package@ref` uses the official `bub-contrib` repository by default. To use a fork or mirror, set the top-level `contrib_repo` in `config.yml` or override it with `BUB_CONTRIB_REPO`. Use a Git URL accepted by `uv`, such as `ssh://git@example.com/org/repo.git#subdirectory=plugins/mcp`. `package@ref` supplies the ref and defaults to `packages/package` unless the URL sets `#subdirectory=` (use `.` for the repository root). For private repositories, use an SSH key or Git credential helper rather than putting credentials in the URL.
 
-Do not write `owner/repo@v1.2.0`: the current parser accepts only the `owner/repo` shorthand without a ref. To pin any GitHub repository, use the full URL. Bub's own repository name is also not the same as its package name; when installing a plugin, use the spec given in the plugin's README.
+Use the install spec from the plugin's README.
 
 Examples:
 
 ```bash
 bub install bub-mcp@main
 bub install bub-discord
-bub install https://github.com/owner/repo.git@v1.2.0
+bub install owner/repo@v1.2.0
 bub install
 ```
 
