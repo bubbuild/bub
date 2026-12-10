@@ -71,6 +71,16 @@ bub chat --session-id cli:echo
 bub run --session-id cli:echo "Summarize what we discussed."
 ```
 
+## Resume a session after a terminal restart {#program-resume}
+
+When running inside a terminal that supports the [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume) (such as [Rex](https://www.superlogical.com/rex)), the terminal sets an `OSC7577_TOKEN` environment variable. `bub chat` automatically reports an authenticated resume command (`bub chat --session-id <id>`) so the terminal can restore your session after it restarts or crashes:
+
+- The resume record is updated whenever the session starts or its session/chat ID changes.
+- Exiting normally with `,quit`, `,exit`, or <kbd>Ctrl+D</kbd> clears the record; if the terminal ends via `SIGHUP`, `SIGTERM`, or a restart, the record is kept so the session can be resumed.
+- Bub strips `OSC7577_TOKEN` from the environment of every tool subprocess it spawns (such as `bash` and code mode) so child processes cannot overwrite its resume record.
+
+If the terminal does not set `OSC7577_TOKEN`, no resume sequences are emitted.
+
 ## Run direct commands {#commands}
 
 Input starting with `,` (the default command prefix) skips the model and calls the matching tool directly:

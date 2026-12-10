@@ -1412,6 +1412,26 @@ These events are published on `framework.events` (independently of `agent.events
 | `PromptChanged` | `kind` | `"question"` / `"permission"` / `"auth"` when a modal prompt opens; `None` when it closes |
 | `ProgramStatus` | `output` | Builtin terminal status handler: emits OSC 7501 states (`idle`, `working`, `blocked`, `done`, `error`) on a TTY and clears with `state=clear` when a command ends |
 
+### `bub.program_resume` {#program-resume}
+
+```python
+from bub.program_resume import OSC7577_TOKEN_ENV, ProgramResume, bub_cli_argv
+
+class ProgramResume:
+    def __init__(
+        self,
+        output: TextIO | None,
+        *,
+        token: str | None = None,
+        pid: int | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None: ...
+    def report(self, argv: Sequence[str], *, cwd: str | None = None) -> None: ...
+    def clear(self) -> None: ...
+```
+
+When `OSC7577_TOKEN` is present (and `output` is a TTY), `ProgramResume.report` emits an authenticated [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume) sequence for `argv` and `cwd`, falling back to `clear()` if the command cannot be reported within protocol limits. `ProgramResume.clear` removes the record on user exit. `bub chat` uses this automatically; `LocalEnvironment.spawn` removes `OSC7577_TOKEN` from child process environments.
+
 ---
 
 ### `bub.inquirer` {#inquirer}
