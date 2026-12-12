@@ -1,6 +1,8 @@
 import asyncio
 import contextlib
 import math
+import os
+import sys
 from collections.abc import AsyncGenerator, AsyncIterable, Awaitable, Callable, Iterable
 from datetime import datetime
 from functools import cached_property
@@ -44,6 +46,7 @@ from bub.core.commands import strip_command_prefix
 from bub.core.events import EventBus, ToolCallFinished, ToolCallStarted
 from bub.core.tape import TapeInfo, session_tape_name
 from bub.envelope import Envelope, field_of
+from bub.program_resume import ProgramResume, bub_cli_argv
 from bub.streaming import StreamEvent
 
 _DOTS_SPINNER = Spinner("dots")
@@ -309,6 +312,9 @@ class CliChannel(Interface):
         self._last_token_speed: float | None = None
         self._last_ttft_seconds: float | None = None
         self._workspace = workspace
+        self._resume_reporter = ProgramResume(sys.stdout)
+        self._resume_command = bub_cli_argv()
+        self._resume_workspace_explicit = False
 
     @cached_property
     def _agent(self) -> BubAgent:
@@ -342,14 +348,50 @@ class CliChannel(Interface):
         return await settings.chat_model().list_all_models(settings.model_providers(current_model))
 
     def set_metadata(
-        self, session_id: str | None = None, chat_id: str | None = None, *, initial_prompt: str | None = None
+        self,
+        session_id: str | None = None,
+        chat_id: str | None = None,
+        *,
+        initial_prompt: str | None = None,
+        workspace_explicit: bool | None = None,
     ) -> None:
+        previous = (self._message_template["session_id"], self._message_template["chat_id"])
         if session_id is not None:
             self._message_template["session_id"] = session_id
         if chat_id is not None:
             self._message_template["chat_id"] = chat_id
+        if workspace_explicit is not None:
+            self._resume_workspace_explicit = workspace_explicit
         if initial_prompt is not None:
             self._initial_prompt = initial_prompt
+        current = (self._message_template["session_id"], self._message_template["chat_id"])
+        main_task = getattr(self, "_main_task", None)
+        if current != previous and main_task is not None and not main_task.done():
+            main_task.get_loop().create_task(self._presenter.write(self._report_resume))
+
+    def _resume_argv(self) -> list[str]:
+        argv = list(getattr(self, "_resume_command", None) or bub_cli_argv())
+        if getattr(self, "_resume_workspace_explicit", False):
+            argv.extend(["--workspace", str(self._workspace)])
+        argv.extend(["chat", "--session-id", self._message_template["session_id"]])
+        if self._message_template["chat_id"] != "local":
+            argv.extend(["--chat-id", self._message_template["chat_id"]])
+        return argv
+
+    def _report_resume(self) -> None:
+        reporter = getattr(self, "_resume_reporter", None)
+        if reporter is None:
+            return
+        try:
+            cwd = os.getcwd()
+        except OSError:
+            cwd = None
+        reporter.report(self._resume_argv(), cwd=cwd)
+
+    def _clear_resume(self) -> None:
+        reporter = getattr(self, "_resume_reporter", None)
+        if reporter is not None:
+            reporter.clear()
 
     async def start(self, stop_event: asyncio.Event) -> None:
         self._suppress_logs()
@@ -370,6 +412,7 @@ class CliChannel(Interface):
 
     async def _main_loop(self) -> None:
         prefix = self._agent.command_prefix
+        self._report_resume()
         await self._presenter.write(
             lambda: self._renderer.welcome(
                 model=self._agent.settings.model, workspace=str(self._workspace), command_prefix=prefix
@@ -391,11 +434,13 @@ class CliChannel(Interface):
                 await self._presenter.write(lambda: self._renderer.info(f"Interrupted. Use '{prefix}quit' to exit."))
                 continue
             except EOFError:
+                self._clear_resume()
                 break
 
             if not raw:
                 continue
             if raw in {f"{prefix}quit", f"{prefix}exit"}:
+                self._clear_resume()
                 break
             if raw == f"{prefix}thinking":
                 await self._echo_input(raw)

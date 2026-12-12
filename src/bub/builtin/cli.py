@@ -156,7 +156,12 @@ def gateway(
 @runtime_checkable
 class _ChatChannel(Protocol):
     def set_metadata(
-        self, *, chat_id: str | None = None, session_id: str | None = None, initial_prompt: str | None = None
+        self,
+        *,
+        chat_id: str | None = None,
+        session_id: str | None = None,
+        initial_prompt: str | None = None,
+        workspace_explicit: bool | None = None,
     ) -> None: ...
 
 
@@ -179,7 +184,8 @@ def chat(
     if not isinstance(channel, _ChatChannel):
         typer.echo("CLI channel does not support chat metadata. Please check your hook implementations.")
         raise typer.Exit(1)
-    channel.set_metadata(chat_id=chat_id, session_id=session_id)
+    workspace_explicit = bool(ctx.parent is not None and ctx.parent.params.get("workspace"))
+    channel.set_metadata(chat_id=chat_id, session_id=session_id, workspace_explicit=workspace_explicit)
     if initial_prompt is not None:
         channel.set_metadata(initial_prompt=initial_prompt)
     asyncio.run(manager.listen_and_run())

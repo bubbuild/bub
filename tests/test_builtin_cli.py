@@ -795,10 +795,37 @@ def test_chat_accepts_optional_initial_prompt(initial_prompt: str | None, monkey
     result = CliRunner().invoke(_create_app(), args)
 
     assert result.exit_code == 0, result.output
-    expected = {"chat_id": "room", "session_id": "custom-session", "listened": True}
+    expected = {"chat_id": "room", "session_id": "custom-session", "listened": True, "workspace_explicit": False}
     if initial_prompt is not None:
         expected["initial_prompt"] = initial_prompt
     assert observed == expected
+
+
+@pytest.mark.parametrize("initial_prompt", [None, "hello"])
+def test_chat_passes_explicit_workspace_to_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, initial_prompt: str | None
+) -> None:
+    from bub.channels.manager import ChannelManager
+
+    observed: dict[str, Any] = {}
+
+    class FakeCliChannel:
+        def set_metadata(self, **kwargs: Any) -> None:
+            observed.update(kwargs)
+
+    monkeypatch.setattr(ChannelManager, "get_channel", lambda self, name: FakeCliChannel())
+
+    async def listen(self: ChannelManager) -> None:
+        observed["listened"] = True
+
+    monkeypatch.setattr(ChannelManager, "listen_and_run", listen)
+    args = ["--workspace", str(tmp_path), "chat"]
+    if initial_prompt is not None:
+        args.append(initial_prompt)
+    result = CliRunner().invoke(_create_app(), args)
+
+    assert result.exit_code == 0, result.output
+    assert observed["workspace_explicit"] is True
 
 
 def test_chat_rejects_cli_channel_without_metadata(monkeypatch: pytest.MonkeyPatch) -> None:

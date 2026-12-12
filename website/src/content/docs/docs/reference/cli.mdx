@@ -78,6 +78,7 @@ bub chat [OPTIONS] [INITIAL_PROMPT]
 - `bub chat` always streams output (ignoring `BUB_STREAM_OUTPUT`).
 - Exits with code `1` if a plugin removes the `cli` channel.
 - Direct commands inside the REPL use `BUB_COMMAND_PREFIX` (`,` by default); enter `,help` to list available commands.
+- When the terminal sets `OSC7577_TOKEN` (such as Rex), `bub chat` reports an authenticated OSC 7577 resume command for the active session and clears it on normal exit; see [Terminal](/docs/app/terminal/#program-resume).
 
 ```bash
 bub chat

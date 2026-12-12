@@ -1412,6 +1412,26 @@ class ProgramStatus:
 | `PromptChanged` | `kind` | 交互式询问打开时为 `"question"` / `"permission"` / `"auth"`；关闭时为 `None` |
 | `ProgramStatus` | `output` | 内置终端状态处理器：在 TTY 终端上根据上述事件输出 OSC 7501 状态序列（`idle`、`working`、`blocked`、`done`、`error`），并在命令结束时发送 `state=clear` |
 
+### `bub.program_resume` {#program-resume}
+
+```python
+from bub.program_resume import OSC7577_TOKEN_ENV, ProgramResume, bub_cli_argv
+
+class ProgramResume:
+    def __init__(
+        self,
+        output: TextIO | None,
+        *,
+        token: str | None = None,
+        pid: int | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None: ...
+    def report(self, argv: Sequence[str], *, cwd: str | None = None) -> None: ...
+    def clear(self) -> None: ...
+```
+
+当环境变量 `OSC7577_TOKEN` 存在且 `output` 为 TTY 时，`ProgramResume.report` 会为 `argv` 和 `cwd` 输出经过认证的 [Program Resume Protocol (OSC 7577)](https://www.superlogical.com/rex/docs/build/program-resume) 序列；若命令超出协议限制无法上报，则回退为 `clear()`。`ProgramResume.clear` 在用户退出时移除记录。`bub chat` 会自动使用该功能；`LocalEnvironment.spawn` 会从子进程环境中移除 `OSC7577_TOKEN`。
+
 ---
 
 ### `bub.inquirer` {#inquirer}

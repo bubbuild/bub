@@ -21,6 +21,8 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from bub.program_resume import OSC7577_TOKEN_ENV
+
 ENVIRONMENT_STATE_KEY = "_runtime_environment"
 
 CallTool = Callable[[str, dict[str, Any]], Awaitable[Any]]
@@ -232,9 +234,13 @@ class LocalEnvironment(Environment):
     async def spawn(
         self, command: str | Sequence[str], *, cwd: str | None = None, env: Mapping[str, str] | None = None
     ) -> LocalProcess:
+        # A reporting program must not let child processes overwrite its terminal resume record.
+        child_env = {key: value for key, value in os.environ.items() if key != OSC7577_TOKEN_ENV}
+        if env:
+            child_env.update(env)
         options: dict[str, Any] = {
             "cwd": cwd or self.workspace,
-            "env": {**os.environ, **env} if env else None,
+            "env": child_env,
             "stdin": asyncio.subprocess.PIPE,
             "stdout": asyncio.subprocess.PIPE,
             "stderr": asyncio.subprocess.PIPE,

@@ -78,6 +78,7 @@ bub chat [OPTIONS] [INITIAL_PROMPT]
 - `bub chat` 始终开启流式输出（忽略 `BUB_STREAM_OUTPUT`）。
 - 若插件移除了 `cli` 渠道，命令会报错并以退出码 `1` 退出。
 - 会话内命令前缀由 `BUB_COMMAND_PREFIX` 控制（默认 `,`），输入 `,help` 查看所有命令。
+- 当终端设置 `OSC7577_TOKEN`（如 Rex）时，`bub chat` 会为当前会话上报经过认证的 OSC 7577 恢复命令，并在正常退出时清除；详见[终端](/docs/app/terminal/#program-resume)。
 
 ```bash
 bub chat

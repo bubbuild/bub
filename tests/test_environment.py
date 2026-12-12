@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -14,6 +15,7 @@ from bub.core.tools import ToolContext
 from bub.environment import ENVIRONMENT_STATE_KEY, CallTool, Environment, LocalEnvironment, LocalProcess, Process
 from bub.framework import BubFramework
 from bub.hooks import hookimpl
+from bub.program_resume import OSC7577_TOKEN_ENV
 
 
 class MemoryEnvironment(Environment):
@@ -143,6 +145,22 @@ async def test_bash_commands_get_eof_on_stdin(tmp_path: Path, monkeypatch) -> No
     context = _context(tmp_path, LocalEnvironment(tmp_path))
 
     assert await builtin_tools.bash.run(command="cat; echo done", timeout_seconds=5, context=context) == "done"
+
+
+@pytest.mark.asyncio
+async def test_local_environment_strips_resume_token_from_child_processes(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv(OSC7577_TOKEN_ENV, "super-secret-terminal-token")
+    environment = LocalEnvironment(tmp_path)
+    process = await environment.spawn([
+        environment.python,
+        "-c",
+        "import os; print(os.environ.get('OSC7577_TOKEN', 'missing'))",
+    ])
+    process.close_stdin()
+    stdout, stderr = await asyncio.gather(process.stdout.read(), process.stderr.read())
+
+    assert await process.wait() == 0, stderr.decode()
+    assert stdout.decode().strip() == "missing"
 
 
 def test_environment_from_state_falls_back_to_a_host_environment_for_the_workspace(tmp_path: Path) -> None:
