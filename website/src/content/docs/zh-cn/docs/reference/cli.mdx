@@ -184,17 +184,16 @@ bub install [OPTIONS] [SPECS]...
 | `package` | PyPI 包名 |
 | `package@ref` | 官方 [`bub-contrib`](https://github.com/bubbuild/bub-contrib) 仓库的 `packages/package` 子目录，固定到分支或标签 `ref` |
 | `owner/repo` | `https://github.com/owner/repo.git` |
-| `https://github.com/owner/repo.git@ref` | 带版本引用的 Git 仓库 URL（注意简写不支持 `owner/repo@ref`，需传完整 URL） |
+| `owner/repo@ref` | `https://github.com/owner/repo.git@ref` |
+| `https://github.com/owner/repo.git@ref` | 带版本引用的 Git 仓库 URL |
 | `git@...` 或 `https://...` | 自动添加 `git+` 前缀后交给 `uv` |
 
 `package@ref` 默认使用官方 `bub-contrib` 仓库。若要使用 fork 或镜像，可设置 `config.yml` 顶层的 `contrib_repo`，或用 `BUB_CONTRIB_REPO` 覆盖。可使用 `uv` 支持的 Git URL，例如 `ssh://git@example.com/org/repo.git#subdirectory=plugins/mcp`。`package@ref` 提供 ref；未设置 `#subdirectory=` 时默认使用 `packages/package`，设为 `.` 则使用仓库根目录。私有仓库请使用 SSH 密钥或 Git 凭据助手，不要在 URL 中嵌入凭据。
 
-`owner/repo@ref` 不受支持；为任意 GitHub 仓库固定版本时使用完整 URL。
-
 ```bash
 bub install bub-mcp@main
 bub install bub-discord
-bub install https://github.com/owner/repo.git@v1.2.0
+bub install owner/repo@v1.2.0
 bub install
 ```
 
