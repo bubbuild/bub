@@ -471,7 +471,7 @@ def test_cli_channel_build_prompt_erases_submitted_prompt(monkeypatch: pytest.Mo
 
     assert isinstance(prompt, FakePromptSession)
     assert captured["erase_when_done"] is True
-    assert len(prompt.layout.container.children) == 2
+    assert len(prompt.layout.container.children) == 3
 
 
 @pytest.mark.asyncio
@@ -1391,9 +1391,11 @@ async def test_cli_tool_renderer_finishes_before_next_model_output() -> None:
     )
     presenter = OrderedPresenter()
     bus = EventBus()
-    _CliToolCallRenderer(renderer, presenter).subscribe(bus)  # type: ignore[arg-type]
+    tools = _CliToolCallRenderer(renderer, presenter, lambda: None)  # type: ignore[arg-type]
+    tools.subscribe(bus)
 
     def ordered_tool() -> str:
+        assert "ordered_tool" in tools.live_message()[0][1]
         events.append("tool-body")
         return "done"
 
@@ -1401,7 +1403,40 @@ async def test_cli_tool_renderer_finishes_before_next_model_output() -> None:
     await presenter.write(lambda: events.append("next-model-text"))
 
     assert execution.tool_results == ["done"]
-    assert events == ["tool-start", "tool-body", "tool-success", "next-model-text"]
+    assert events == ["tool-body", "tool-start", "tool-success", "next-model-text"]
+
+
+@pytest.mark.asyncio
+async def test_cli_groups_concurrent_calls_with_their_own_status_in_completion_order() -> None:
+    from rich.console import Console
+
+    from bub.channels.cli import _CliToolCallRenderer
+    from bub.channels.cli.renderer import CliRenderer
+    from bub.core.events import EventBus, ToolCall, ToolCallFinished, ToolCallResult, ToolCallStarted
+
+    console = Console(record=True, force_terminal=False, width=120)
+    tools = _CliToolCallRenderer(CliRenderer(console), _ImmediatePresenter(), lambda: None)  # type: ignore[arg-type]
+    bus = EventBus()
+    tools.subscribe(bus)
+    slow = ToolCall(run_id="run", tool="read", arguments={"path": "slow"})
+    fast = ToolCall(run_id="run", tool="read", arguments={"path": "fast"})
+
+    for call in (slow, fast):
+        await bus.emit(ToolCallStarted(state={}, call=call))
+    assert console.export_text() == ""
+    for call, duration in ((fast, 5), (slow, 80)):
+        result = ToolCallResult(run_id="run", tool="read", arguments=call.arguments, duration_ms=duration)
+        await bus.emit(ToolCallFinished(state={}, call=call, result=result))
+        if call is fast:
+            assert tools.live_message()[0][1] == '● read(path: "slow")'
+
+    assert not tools.pending
+    assert console.export_text().splitlines() == [
+        '● read(path: "fast")',
+        "  ⎿ completed in 5 ms",
+        '● read(path: "slow")',
+        "  ⎿ completed in 80 ms",
+    ]
 
 
 @pytest.mark.asyncio
@@ -1421,7 +1456,7 @@ async def test_cli_tool_renderer_shows_the_error_the_tool_raised() -> None:
         tool_call_error=lambda **kwargs: errors.append(kwargs["error"]),
     )
     bus = EventBus()
-    _CliToolCallRenderer(renderer, Presenter()).subscribe(bus)  # type: ignore[arg-type]
+    _CliToolCallRenderer(renderer, Presenter(), lambda: None).subscribe(bus)  # type: ignore[arg-type]
 
     def failing_tool() -> str:
         raise RuntimeError("boom")

@@ -34,7 +34,7 @@ from bub.builtin.settings import load_session_settings
 from bub.channels.admission import AdmitDecision, TurnSnapshot
 from bub.channels.base import Interface
 from bub.channels.cli.ansi_bridge import render_to_ansi
-from bub.channels.cli.renderer import CliRenderer
+from bub.channels.cli.renderer import CliRenderer, format_tool_call
 from bub.channels.cli.terminal_output import (
     TerminalPresenter,
     create_synchronized_output,
@@ -196,30 +196,38 @@ class _StreamPrinter:
 
 
 class _CliToolCallRenderer:
-    def __init__(self, renderer: CliRenderer, presenter: TerminalPresenter) -> None:
+    def __init__(self, renderer: CliRenderer, presenter: TerminalPresenter, invalidate: Callable[[], None]) -> None:
         self._renderer = renderer
         self._presenter = presenter
+        self._invalidate = invalidate
+        self.pending: list[ToolCallStarted] = []
 
     def subscribe(self, events: EventBus) -> None:
         events.on(ToolCallStarted, self.on_before_tool_call)
         events.on(ToolCallFinished, self.on_after_tool_call)
 
     async def on_before_tool_call(self, event: ToolCallStarted) -> None:
-        call = event.call
-        await self._presenter.write(lambda: self._renderer.tool_call_start(name=call.tool, kwargs=call.arguments))
+        # Keep the event because later hooks may replace its call.
+        self.pending.append(event)
+        self._invalidate()
+
+    def live_message(self) -> FormattedText:
+        calls = (format_tool_call(event.call.tool, event.call.arguments) for event in self.pending)
+        return FormattedText([("ansimagenta", "\n".join(calls))])
 
     async def on_after_tool_call(self, event: ToolCallFinished) -> None:
-        result = event.result
-        if result.error is None:
-            await self._presenter.write(
-                lambda: self._renderer.tool_call_success(name=result.tool, elapsed_ms=result.duration_ms)
-            )
-            return
-        # Show the exception the tool raised rather than the executor's wrapping error.
-        error = result.error.__cause__ or result.error
-        await self._presenter.write(
-            lambda: self._renderer.tool_call_error(name=result.tool, error=error, elapsed_ms=result.duration_ms)
-        )
+        def commit() -> None:
+            call, result = event.call, event.result
+            self.pending[:] = [started for started in self.pending if started.call is not call]
+            self._renderer.tool_call_start(name=call.tool, kwargs=call.arguments)
+            if result.error is None:
+                self._renderer.tool_call_success(name=result.tool, elapsed_ms=result.duration_ms)
+            else:
+                error = result.error.__cause__ or result.error
+                self._renderer.tool_call_error(name=result.tool, error=error, elapsed_ms=result.duration_ms)
+
+        await self._presenter.write(commit)
+        self._invalidate()
 
 
 class _CommandCompleter(Completer):
@@ -291,6 +299,7 @@ class CliChannel(Interface):
     _stop_event: asyncio.Event
     _initial_prompt: str | None = None
     _session_model: str | None = None
+    _tool_renderer: _CliToolCallRenderer | None = None
 
     def __init__(self, on_receive: MessageHandler, get_agent: Callable[[], BubAgent], workspace: Path) -> None:
         self._on_receive = on_receive
@@ -320,7 +329,8 @@ class CliChannel(Interface):
     def _agent(self) -> BubAgent:
         """The agent, created on first use, inside the framework's lifespan."""
         agent = self._get_agent()
-        _CliToolCallRenderer(self._renderer, self._presenter).subscribe(agent.events)
+        self._tool_renderer = _CliToolCallRenderer(self._renderer, self._presenter, self._invalidate_prompt)
+        self._tool_renderer.subscribe(agent.events)
         return agent
 
     @cached_property
@@ -612,6 +622,11 @@ class CliChannel(Interface):
             wrap_lines=False,
             always_hide_cursor=True,
         )
+        pending_tools = Window(
+            FormattedTextControl(lambda: self._tool_renderer.live_message() if self._tool_renderer else ""),
+            dont_extend_height=True,
+            wrap_lines=True,
+        )
         generation_status = Window(
             FormattedTextControl(self._generation_status),
             height=1,
@@ -619,6 +634,9 @@ class CliChannel(Interface):
         )
         root.children[0:0] = [
             ConditionalContainer(live_output, Condition(self._has_live_output)),
+            ConditionalContainer(
+                pending_tools, Condition(lambda: self._tool_renderer is not None and bool(self._tool_renderer.pending))
+            ),
             ConditionalContainer(generation_status, Condition(self._is_generating)),
         ]
 
@@ -655,6 +673,8 @@ class CliChannel(Interface):
             self._schedule_generation_tick()
         else:
             self._stop_generation_animation()
+            if self._tool_renderer is not None:
+                self._tool_renderer.pending.clear()
         self._invalidate_prompt()
 
     def _schedule_generation_tick(self) -> None:
