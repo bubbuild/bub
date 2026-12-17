@@ -50,7 +50,7 @@ class CliRenderer:
         self.console.print(f"[dim][bold]{prompt}[/]{mid}{text}[/]", new_line_start=True)
 
     def tool_call_start(self, *, name: str, kwargs: dict[str, Any]) -> None:
-        self.console.print(Text(_format_tool_call(name, kwargs), style="magenta"), new_line_start=True)
+        self.console.print(Text(format_tool_call(name, kwargs), style="magenta"), new_line_start=True)
 
     def tool_call_success(self, *, name: str, elapsed_ms: float) -> None:
         self._tool_status(f"completed in {elapsed_ms:.0f} ms", style="green")
@@ -89,7 +89,7 @@ class CliRenderer:
         self.console.print(Text(f"  ⎿ {label}", style=style), highlight=False)
 
 
-def _format_tool_call(name: str, kwargs: dict[str, Any]) -> str:
+def format_tool_call(name: str, kwargs: dict[str, Any]) -> str:
     params = [f"{key}: {_format_tool_value(value)}" for key, value in kwargs.items()]
     if not params:
         return f"● {name}()"
