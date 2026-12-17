@@ -14,7 +14,6 @@
   "ignorePatterns": [
     "dist/**",
     ".astro/**",
-    ".wrangler/**",
     ".vercel/**",
     "examples/**",
     "pnpm-lock.yaml",

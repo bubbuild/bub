@@ -9,13 +9,12 @@
   "scripts": {
     "dev": "astro dev",
     "build": "astro build",
-    "preview": "wrangler dev",
+    "preview": "astro preview",
     "check": "astro check",
     "fmt": "oxfmt",
     "fmt:check": "oxfmt --check"
   },
   "dependencies": {
-    "@astrojs/cloudflare": "^14.4.9",
     "@astrojs/markdown-satteri": "^0.4.10",
     "@astrojs/starlight": "^0.43.2",
     "@astrojs/starlight-tailwind": "^5.0.0",
@@ -39,7 +38,6 @@
     "oxfmt": "^0.80.0",
     "satteri": "^0.11.7",
     "tailwindcss": "^4.3.5",
-    "typescript": "^6.0.3",
-    "wrangler": "~4.168.0"
+    "typescript": "^6.0.3"
   }
 }

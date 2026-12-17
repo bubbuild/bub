@@ -2,66 +2,58 @@
 
 ## Goal
 
-The new `website/` directory is the docs and marketing site for Bub.
+The `website/` directory is the docs and marketing site for Bub, built as a pure
+static Astro + Starlight site and deployed to GitHub Pages via GitHub Actions.
 
-## Cloudflare Workers
+## GitHub Pages
 
-Connect the repository to a Cloudflare Worker using Git integration.
+Deployment is handled by [`.github/workflows/pages.yml`](../.github/workflows/pages.yml)
+using the official GitHub Pages Actions workflow (`actions/configure-pages`,
+`actions/upload-pages-artifact`, and `actions/deploy-pages`), without a
+`gh-pages` branch.
 
-Recommended settings:
+### One-Time Repository Setup
 
-- Project name: `bub`
-- Build command: `pnpm install --frozen-lockfile && pnpm build`
-- Deploy command: `pnpm wrangler deploy`
-- Path: `website`
-- Environment variable: `SITE_URL=https://bub.build`
-- Node version: `24.21.0` (pinned in `website/.node-version`; remove any older
-  `NODE_VERSION` override, or set it to `24.21.0`)
-- Package manager version: `12.11.2` (pinned as `packageManager` in
-  `website/package.json`, no other setting needed)
-- Build secret: `GITHUB_TOKEN=<GitHub PAT>` (optional, recommended for higher GitHub API limits)
+In GitHub repository settings (**Settings -> Pages**):
 
-The repo keeps a minimal [wrangler.jsonc](./wrangler.jsonc) and relies on
-Astro/Wrangler's default Cloudflare integration for the generated Worker
-configuration.
+- **Build and deployment -> Source**: **GitHub Actions**
+- **Custom domain**: `bub.build`
+- **Enforce HTTPS**: enabled once DNS and TLS provisioning complete
 
-Keep the website Node pin as the single source of truth so Cloudflare and GitHub
-Actions install the same dependencies. Node 22.12 causes pnpm to skip
-`@napi-rs/wasm-runtime`, which requires Node 22.13+ on the 22.x line; the
-Cloudflare bundle then fails to resolve it. Other dependencies require Node
-22.19+, so the website enforces that minimum during installation. After changing
-the build Node version, clear Cloudflare's build cache and retry if a cached
-installation still lacks the WASM runtime.
+When deploying with GitHub Actions (`actions/deploy-pages`), GitHub Pages
+manages the custom domain through repository settings and ignores any `CNAME`
+file in the uploaded artifact, so the repo does not keep a `public/CNAME` file.
+Because the site is deployed from an Actions artifact rather than a Jekyll
+branch build, `/_astro/` assets are served directly without needing `.nojekyll`.
 
-Astro sessions are explicitly disabled because the site does not use per-user
-server state. The generated Worker should have only the `ASSETS` binding, with
-no automatically provisioned `SESSION` KV namespace. Verify this with
-`pnpm wrangler versions upload --dry-run` after building.
+Ensure DNS for `bub.build` points to GitHub Pages (removing any previous
+Cloudflare Workers route for the domain during cutover).
 
-GitHub repo stats are fetched at build time by the `github` Content Layer
-collection in `src/content.config.ts`. The Worker does not call the GitHub API
-at runtime, so `GITHUB_TOKEN` only needs to exist as a build secret.
+### Build Configuration
 
-The repo also includes [public/.assetsignore](./public/.assetsignore) for the
-SSR Worker build:
+- Output directory: `website/dist` (pure static HTML, CSS, JS, images, OG PNGs,
+  Pagefind index, `llms.txt`, and `404.html`)
+- Canonical URL: `SITE_URL=https://bub.build` (default in `astro.config.mjs`,
+  also passed explicitly by `pages.yml`)
+- Node version: pinned in `website/.node-version`
+- Package manager version: pinned as `packageManager` in `website/package.json`
+- GitHub API stats: fetched at build time by the `github` Content Layer
+  collection in `src/content.config.ts`; `pages.yml` passes `${{ github.token }}`
+  as `GITHUB_TOKEN` to avoid unauthenticated rate limits
 
-- `_worker.js`
-- `_routes.json`
+## Local Development
 
-## Current Repo State
+The local developer entrypoints target `website/`:
 
-The local developer entrypoints now target the new site:
+- `make docs`: start `astro dev`
+- `make docs-test`: run the production static build (`astro build`)
+- `make docs-preview`: serve the built static output locally (`astro preview`)
 
-- `make docs`
-- `make docs-test`
-- `make docs-preview`
+## GitHub Actions Responsibilities
 
-The CI docs check also builds `website/` instead of MkDocs.
-
-## GitHub Actions and Cloudflare Responsibilities
-
-The deployment split is intentionally simple:
-
-- `main.yml` only verifies that the website builds
-- `on-release-main.yml` only handles package release tasks
-- Cloudflare Workers deploys the website from the connected repository
+- `main.yml` runs `astro check`, `oxfmt --check`, `pele.test.mjs`, and
+  `astro build` on pull requests and pushes to `main`
+- `pages.yml` builds and deploys `website/dist` to GitHub Pages on pushes to
+  `main` affecting `website/` (or `.github/workflows/pages.yml`) and on manual
+  `workflow_dispatch`
+- `on-release-main.yml` handles package and container release tasks
