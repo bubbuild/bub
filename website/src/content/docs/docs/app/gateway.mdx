@@ -108,7 +108,7 @@ In chat apps, people often split one thought across several short messages (for 
 | `BUB_MAX_WAIT_SECONDS` | `10.0` | **Follow-up max wait**: maximum wait time when buffering unmentioned follow-up messages in a group |
 | `BUB_ACTIVE_TIME_WINDOW` | `60.0` | **Active group window**: seconds after an active trigger during which unmentioned group messages join the current batch |
 
-Direct commands starting with the command prefix (`,` by default) skip debouncing and run immediately.
+Direct commands starting with the command prefix (`,` by default) skip debouncing and run immediately. The `,quit` command also discards messages still waiting in that session’s debounce buffer.
 
 ### Proxy {#telegram-reference}
 

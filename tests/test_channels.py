@@ -766,6 +766,92 @@ async def test_channel_manager_listen_and_run_passes_stream_output_setting(load_
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("session_id", ["telegram:chat", "tenant:canonical"])
+async def test_channel_manager_quit_discards_only_the_matching_buffer(load_config, session_id: str) -> None:
+    load_config("debounce_seconds: 0")
+    telegram = FakeChannel("telegram", needs_debounce=True)
+    framework = FakeFramework({"telegram": telegram})
+    framework.resolved_sessions["telegram:chat"] = session_id
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message("unrelated", session_id="telegram:other", is_active=True))
+    # Commands bypass debounce, so quit can arrive before the first turn exists.
+    await manager.on_receive(_message(",quit", kind="command"))
+    command, _ = manager._messages.get_nowait()
+    assert command.content == ",quit"
+    assert await manager._admit_message(command)
+    assert command.session_id == session_id
+    await manager.quit(command.session_id)
+    await manager.on_receive(_message("new", is_active=True))
+
+    received = [await asyncio.wait_for(manager._messages.get(), timeout=1) for _ in range(2)]
+    assert {message.session_id: message.content for message, _ in received} == {
+        "telegram:chat": "new",
+        "telegram:other": "unrelated",
+    }
+    assert manager._messages.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("during_admission", [False, True])
+async def test_channel_manager_quit_discards_a_batch_waiting_for_admission(load_config, during_admission: bool) -> None:
+    load_config("debounce_seconds: 0")
+    telegram = FakeChannel("telegram", needs_debounce=True)
+    framework = FakeFramework({"telegram": telegram})
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    process_inbound = framework.process_inbound
+    admitting = asyncio.Event()
+    stopped = asyncio.Event()
+
+    async def admit(*, session_id: str, message: ChannelMessage, turn: TurnSnapshot) -> None:
+        if message.content == "old" and during_admission:
+            admitting.set()
+            await stopped.wait()
+
+    async def process(message: ChannelMessage, stream_output: bool = False):
+        if message.kind == "command":
+            if during_admission:
+                await admitting.wait()
+            await manager.quit(message.session_id)
+            stopped.set()
+            await manager.on_receive(_message("new", is_active=True))
+        else:
+            telegram.stop_event.set()
+        return await process_inbound(message, stream_output)
+
+    framework.process_inbound = process
+    framework.admit_message = admit
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message(",quit", kind="command"))
+    # Let the timer enqueue "old" behind the command before dispatch starts.
+    handler = manager._session_handlers["telegram:chat"]
+    assert isinstance(handler, BufferedMessageHandler)
+    assert handler._in_processing is not None
+    await handler._in_processing
+
+    await asyncio.wait_for(manager.listen_and_run(), timeout=2)
+    assert [message.content for message, _ in framework.process_calls] == [",quit", "new"]
+
+
+@pytest.mark.asyncio
+async def test_channel_manager_shutdown_does_not_enqueue_buffered_messages(load_config) -> None:
+    load_config("debounce_seconds: 0")
+    telegram = FakeChannel("telegram", needs_debounce=True)
+    manager = ChannelManager(FakeFramework({"telegram": telegram}), enabled_channels=["telegram"])
+    await manager.on_receive(_message("waiting", is_active=True))
+    handler = manager._session_handlers["telegram:chat"]
+    assert isinstance(handler, BufferedMessageHandler)
+    task = handler._in_processing
+    assert task is not None
+
+    await manager.shutdown()
+    with contextlib.suppress(asyncio.CancelledError):
+        await task
+    assert manager._messages.empty()
+
+
+@pytest.mark.asyncio
 async def test_channel_manager_quit_cancels_only_matching_session_tasks(load_config) -> None:
     _load_channel_config(load_config, enabled_channels="telegram")
     manager = ChannelManager(FakeFramework({"telegram": FakeChannel("telegram")}), enabled_channels=["telegram"])

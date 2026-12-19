@@ -20,6 +20,8 @@ class BufferedMessageHandler:
         self._in_processing: asyncio.Task | None = None
         self._loop = asyncio.get_running_loop()
 
+        self.resolved_session_id: str | None = None
+        self.discarded = asyncio.Event()
         self.active_time_window = active_time_window
         self.max_wait_seconds = max_wait_seconds
         self.debounce_seconds = debounce_seconds
@@ -39,6 +41,20 @@ class BufferedMessageHandler:
             task = asyncio.create_task(self._process())
             task.add_done_callback(self._clear_processing)
             self._in_processing = task
+
+    def discard_pending(self) -> None:
+        """Drop the batch on explicit stop. Ordinary task cancellation keeps it for retry."""
+        # Already flushed batches can be behind a command in the manager's queue.
+        self.discarded.set()
+        self.discarded = asyncio.Event()
+        self._pending_messages.clear()
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+        if self._in_processing is not None:
+            self._in_processing.cancel()
+            # A new message can arrive before the cancelled task's callback runs.
+            self._in_processing = None
 
     async def _process(self) -> None:
         current = asyncio.current_task()
