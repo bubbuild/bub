@@ -348,8 +348,21 @@ class SubagentManager:
 
     async def cancel(self, task_id: str) -> SubagentTask:
         task = self.get(task_id)
-        await self._cancel_tasks([task])
-        return task
+        # Like wait(), cancel() hands the result directly to its caller.
+        task._waiters += 1
+        try:
+            if task.done:
+                # A terminal status precedes cleanup. Do not cancel the runner
+                # while it is closing the session and waking other waiters.
+                await task.wait()
+            else:
+                await self._cancel_tasks([task])
+            task.delivered = True
+            return task
+        finally:
+            task._waiters -= 1
+            if not task.delivered:
+                await finish_cleanup(asyncio.create_task(self._notify_parent(task)))
 
     async def cancel_session(self, parent_session_id: str) -> int:
         """Cancel the running tasks a session started; return how many."""
@@ -373,16 +386,22 @@ class SubagentManager:
         )
 
     async def _cancel_tasks(self, tasks: list[SubagentTask]) -> None:
+        if not tasks:
+            return
         runners = [task._runner for task in tasks if task._runner is not None and not task._runner.done()]
         for runner in runners:
             runner.cancel()
-        await asyncio.gather(*runners, return_exceptions=True)
-        for task in tasks:
-            if not task.done:
-                # Cancelled before its runner started: the run body, and its cleanup, never ran.
-                task.status = "cancelled"
-                task.ended_at = time.time()
-                await self._settle(task)
+
+        async def settle_cancelled() -> None:
+            await asyncio.gather(*runners, return_exceptions=True)
+            for task in tasks:
+                if not task.done:
+                    # Cancelled before its runner started: the run body, and its cleanup, never ran.
+                    task.status = "cancelled"
+                    task.ended_at = time.time()
+                    await self._settle(task)
+
+        await finish_cleanup(asyncio.create_task(settle_cancelled()))
 
     def _prune(self) -> None:
         """Forget the oldest read results beyond ``MAX_RETAINED_TASKS``."""
@@ -845,7 +864,6 @@ async def subagent_cancel(task_id: str, *, context: ToolContext) -> list[SubAgen
     """Stop a running subagent task."""
     _reject_nested_subagent(context)
     task = await subagent_manager.cancel(task_id)
-    task.delivered = True
     return [task.result()]
 
 
