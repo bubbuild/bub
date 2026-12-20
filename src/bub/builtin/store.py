@@ -20,7 +20,7 @@ class FuzzyFileTapeStore(FileTapeStore):
     """:class:`~bub.core.store.FileTapeStore` whose text queries also match approximately."""
 
     def fetch_all(self, query: TapeQuery) -> Iterable[TapeEntry]:
-        if not query._query:
+        if not query._query or query._limit == 0:
             result: Iterable[TapeEntry] = super().fetch_all(query)
             return result
         unlimited_query = replace(query, _query=None, _limit=None)
