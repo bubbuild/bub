@@ -128,6 +128,37 @@ async def test_fs_edit_rejects_negative_start(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_fs_edit_keeps_crlf_line_endings(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    (tmp_path / "a.bat").write_bytes(b"x = 1\r\ny = 2\r\nz = 3\r\n")
+
+    await builtin_tools.fs_edit.run(path="a.bat", old="y = 2", new="y = 3", context=context)
+
+    assert (tmp_path / "a.bat").read_bytes() == b"x = 1\r\ny = 3\r\nz = 3\r\n"
+
+
+@pytest.mark.asyncio
+async def test_fs_edit_matches_lines_shown_by_fs_read_in_a_crlf_file(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    (tmp_path / "a.bat").write_bytes(b"x = 1\r\ny = 2\r\nz = 3\r\n")
+
+    shown = await builtin_tools.fs_read.run(path="a.bat", offset=1, limit=2, context=context)
+    await builtin_tools.fs_edit.run(path="a.bat", old=shown, new="y = 4\nz = 5", context=context)
+
+    assert (tmp_path / "a.bat").read_bytes() == b"x = 1\r\ny = 4\r\nz = 5\r\n"
+
+
+@pytest.mark.asyncio
+async def test_fs_edit_matches_lines_across_mixed_line_endings(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    (tmp_path / "a.txt").write_bytes(b"x = 1\r\ny = 2\nz = 3\r\n")
+
+    await builtin_tools.fs_edit.run(path="a.txt", old="x = 1\ny = 2", new="x = 0\ny = 0", context=context)
+
+    assert (tmp_path / "a.txt").read_bytes() == b"x = 0\ny = 0\nz = 3\n"
+
+
+@pytest.mark.asyncio
 async def test_bash_spawns_in_the_session_environment_with_cwd_resolved_there(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(builtin_tools, "shell_manager", ShellManager())
     (tmp_path / "sub").mkdir()
