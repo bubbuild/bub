@@ -101,6 +101,19 @@ export BUB_MODEL="openai:qwen2.5-coder:7b"
 ```
 :::
 
+:::note[在 Apple Silicon 上使用 Rapid-MLX]
+在 Apple Silicon Mac 上，[Rapid-MLX](https://github.com/raullenchai/Rapid-MLX) 通过同样的 OpenAI 兼容接口提供 MLX 模型。使用 `pip install rapid-mlx` 安装（需要 Python 3.12+），然后在单独的终端中启动；官方构建默认会发送匿名使用元数据，`--no-telemetry` 可将其关闭：
+```bash
+rapid-mlx --no-telemetry serve qwen3.5-4b-4bit --port 8000
+```
+再将 Bub 指向端口 `8000`（无需自定义 API Key）：
+```bash
+export BUB_OPENAI_API_BASE="http://127.0.0.1:8000/v1"
+export BUB_OPENAI_API_KEY="rapid-mlx"
+export BUB_MODEL="openai:qwen3.5-4b-4bit"
+```
+:::
+
 运行一次 Bub 任务做端到端验证：
 
 ```bash
