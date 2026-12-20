@@ -113,6 +113,17 @@ def test_parse_frontmatter_returns_empty_on_invalid_yaml() -> None:
     assert _parse_frontmatter(content) == {}
 
 
+def test_discover_skills_skips_invalid_utf8_and_continues(tmp_path: Path) -> None:
+    invalid = tmp_path / "broken"
+    invalid.mkdir()
+    (invalid / SKILL_FILE_NAME).write_bytes(b"\xff")
+    _write_skill(tmp_path, "valid")
+
+    skills = discover_skills(tmp_path, skill_dirs=[tmp_path])
+
+    assert [skill.name for skill in skills] == ["valid"]
+
+
 def test_discover_skills_prefers_project_over_global_and_builtin(tmp_path: Path, monkeypatch) -> None:
     project_root = tmp_path / "project"
     global_root = tmp_path / "global"

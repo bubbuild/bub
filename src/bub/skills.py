@@ -96,7 +96,7 @@ def _read_skill(skill_dir: Path, *, source: str) -> SkillMetadata | None:
 
     try:
         content = skill_file.read_text(encoding="utf-8").strip()
-    except OSError:
+    except (OSError, UnicodeDecodeError):
         return None
 
     metadata = _parse_frontmatter(content)
