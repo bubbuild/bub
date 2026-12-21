@@ -928,3 +928,140 @@ def test_profile_discovery_handles_whitespace_malformed_and_precedence(
     assert profiles["shared"].description == "Workspace shared"
     assert profiles["shared"].instructions == "Workspace body"
     assert profiles["shared"].timeout_seconds is None
+
+
+@pytest.mark.asyncio
+async def test_concurrent_messages_pending_does_not_duplicate_explicit_wait(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider_transport.reply_chat("child done")
+    context = parent_context(runtime)
+    cleanup_entered = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    terminate_session = shell_manager.terminate_session
+
+    async def pause_cleanup(session_id: str) -> int:
+        if session_id == task.session_id:
+            cleanup_entered.set()
+            await release_cleanup.wait()
+        return await terminate_session(session_id)
+
+    monkeypatch.setattr(shell_manager, "terminate_session", pause_cleanup)
+    started = await run_subagent.run(prompt="task", context=context)
+    task = subagent_manager.get(started["task_id"])
+    waiter = asyncio.create_task(subagent_wait.run(task_ids=[task.task_id], context=context))
+    stolen: list[str] = []
+
+    @runtime.events.on(SubagentFinished)
+    async def race_deliver(event: SubagentFinished) -> None:
+        if event.task is task:
+            stolen.extend(await drain_notifications(runtime))
+
+    try:
+        async with asyncio.timeout(5):
+            await cleanup_entered.wait()
+            await asyncio.sleep(0)
+            release_cleanup.set()
+            [result] = await waiter
+    finally:
+        release_cleanup.set()
+        await task._runner
+
+    assert result["output"] == "child done"
+    assert stolen == []
+    assert await drain_notifications(runtime) == []
+
+
+@pytest.mark.asyncio
+async def test_default_wait_covers_unread_tasks_across_threads_in_same_session() -> None:
+    agent = FakeAgent()
+    thread_a = FakeContext({"_runtime_agent": agent, "session_id": "shared", "_runtime_thread_id": "thread-a"})
+    thread_b = FakeContext({"_runtime_agent": agent, "session_id": "shared", "_runtime_thread_id": "thread-b"})
+
+    first = await run_subagent.run(prompt="from a", context=thread_a)
+    results = await subagent_wait.run(context=thread_b)
+
+    assert [item["task_id"] for item in results] == [first["task_id"]]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing_step", ["drain", "shell"])
+async def test_settlement_cleanup_failure_still_sets_done_and_records_error(
+    runtime: BubAgent,
+    provider_transport: ProviderService,
+    monkeypatch: pytest.MonkeyPatch,
+    failing_step: str,
+) -> None:
+    provider_transport.reply_chat("child done")
+    if failing_step == "drain":
+        inbox = runtime.framework.get_steering_inbox()
+        assert inbox is not None
+        orig_drain = inbox.drain_messages
+        failed_once = False
+
+        async def broken_drain(state: dict[str, Any]) -> list[Any]:
+            nonlocal failed_once
+            if str(state.get("_runtime_thread_id") or "").startswith("subagent:") and not failed_once:
+                failed_once = True
+                raise RuntimeError("inbox exploded")
+            return await orig_drain(state)
+
+        monkeypatch.setattr(inbox, "drain_messages", broken_drain)
+    else:
+
+        async def broken_terminate(_session_id: str) -> int:
+            raise RuntimeError("shell exploded")
+
+        monkeypatch.setattr(shell_manager, "terminate_session", broken_terminate)
+
+    started = await run_subagent.run(prompt="task", context=parent_context(runtime))
+    task = subagent_manager.get(started["task_id"])
+    async with asyncio.timeout(5):
+        await task.wait()
+        await task._runner
+
+    assert task._done.is_set()
+    assert any("exploded" in err for err in task.errors)
+    [message] = await drain_notifications(runtime)
+    assert f'task_id="{task.task_id}"' in message
+
+
+@pytest.mark.asyncio
+async def test_gateway_promotes_settled_subagent_after_final_step(
+    runtime: BubAgent, provider_transport: ProviderService
+) -> None:
+    from bub.channels.manager import ChannelManager
+    from bub.channels.message import ChannelMessage
+
+    runtime.max_steps = 2
+    provider_transport.reply_chat(calls=[call("subagent", "c1", {"prompt": "child task"})])
+    provider_transport.reply_chat("parent final step")
+    provider_transport.reply_chat("child done")
+
+    release_child = asyncio.Event()
+
+    @runtime.events.on(SubagentStarted)
+    async def hold_child(event: SubagentStarted) -> None:
+        await release_child.wait()
+
+    manager = ChannelManager(runtime.framework)
+    state = {
+        "_runtime_workspace": str(runtime.framework.workspace),
+        "session_id": "gateway-parent",
+        "_runtime_thread_id": "t1",
+    }
+    stream = await runtime.run_stream(session_id="gateway-parent", prompt="start", state=state)
+    async for _ in stream:
+        pass
+    [task] = subagent_manager.tasks("gateway-parent")
+    assert not task.delivered
+    release_child.set()
+    await task._runner
+
+    await manager._promote_steering_to_pending("gateway-parent", state)
+    pending = manager._controller("gateway-parent").pop_pending()
+    assert isinstance(pending, ChannelMessage)
+    assert f'task_id="{task.task_id}"' in pending.content
+    assert "child done" in pending.content
+    assert pending.context["thread_id"] == "t1"
+    assert task.delivered

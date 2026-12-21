@@ -388,10 +388,23 @@ class ChannelManager:
             _owning_task.reset(token)
 
     async def _promote_steering_to_pending(self, session_id: str, state: TurnState) -> None:
+        from bub.builtin.subagents import SUBAGENT_CHANNEL, render_notification, subagent_manager
+
+        messages: list[Envelope] = []
         steering_inbox = self.framework.get_steering_inbox()
-        if steering_inbox is None:
-            return
-        messages = await steering_inbox.drain_messages(state)
+        if steering_inbox is not None:
+            messages.extend(await steering_inbox.drain_messages(state))
+        for task in subagent_manager.collect_notifications(state):
+            context = {"thread_id": task._parent_thread_id} if task._parent_thread_id else {}
+            messages.append(
+                ChannelMessage(
+                    session_id=session_id,
+                    channel=SUBAGENT_CHANNEL,
+                    chat_id=task.task_id,
+                    content=render_notification(task),
+                    context=context,
+                )
+            )
         if not messages:
             return
         controller = self._controller(session_id)

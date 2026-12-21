@@ -164,6 +164,7 @@ class SubagentManager:
     def __init__(self) -> None:
         self._tasks: dict[str, SubagentTask] = {}
         self._slots: tuple[asyncio.AbstractEventLoop, asyncio.Semaphore] | None = None
+        self._reserved: dict[str, int] = {}
 
     @contextlib.asynccontextmanager
     async def lifespan(self) -> AsyncGenerator[None, None]:
@@ -231,6 +232,30 @@ class SubagentManager:
         )
         return task
 
+    @contextlib.asynccontextmanager
+    async def _reserve(self, tasks: Iterable[SubagentTask]) -> AsyncGenerator[None, None]:
+        ids = [t.task_id for t in tasks]
+        for tid in ids:
+            self._reserved[tid] = self._reserved.get(tid, 0) + 1
+        try:
+            yield
+        finally:
+            for tid in ids:
+                if (count := self._reserved.get(tid, 0) - 1) > 0:
+                    self._reserved[tid] = count
+                else:
+                    self._reserved.pop(tid, None)
+
+    def collect_notifications(self, state: TurnState) -> list[SubagentTask]:
+        ready = [
+            t
+            for t in self._tasks.values()
+            if not t.delivered and t._done.is_set() and t.task_id not in self._reserved and _matches_parent(t, state)
+        ]
+        for task in ready:
+            task.delivered = True
+        return ready
+
     async def wait(
         self,
         tasks: Iterable[SubagentTask],
@@ -241,23 +266,27 @@ class SubagentManager:
     ) -> None:
         if not (task_list := list(tasks)):
             return
-        waiters = [asyncio.create_task(t.wait()) for t in task_list]
-        try:
-            await asyncio.wait(
-                waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED if any_task else asyncio.ALL_COMPLETED
-            )
-            if mark_delivered:
-                for t in task_list:
-                    if t._done.is_set():
-                        t.delivered = True
-        finally:
-            for w in waiters:
-                w.cancel()
+        async with self._reserve(task_list if mark_delivered else ()):
+            waiters = [asyncio.create_task(t.wait()) for t in task_list]
+            try:
+                await asyncio.wait(
+                    waiters,
+                    timeout=timeout,
+                    return_when=asyncio.FIRST_COMPLETED if any_task else asyncio.ALL_COMPLETED,
+                )
+                if mark_delivered:
+                    for t in task_list:
+                        if t._done.is_set():
+                            t.delivered = True
+            finally:
+                for w in waiters:
+                    w.cancel()
 
     async def cancel(self, task_id: str) -> SubagentTask:
         task = self.get(task_id)
-        await self._cancel_tasks([task])
-        task.delivered = True
+        async with self._reserve([task]):
+            await self._cancel_tasks([task])
+            task.delivered = True
         return task
 
     async def cancel_session(self, parent_session_id: str) -> int:
@@ -386,16 +415,27 @@ class SubagentManager:
         return task._settlement
 
     async def _settle(self, task: SubagentTask) -> None:
-        fw = getattr(task._config.agent, "framework", None) if task._config is not None else None
-        inbox = fw.get_steering_inbox() if fw is not None else None
-        key: TurnState = {"session_id": task.session_id, "_runtime_thread_id": task.thread_id}
-        if inbox is not None and (undelivered := await inbox.drain_messages(key)):
-            task.errors.append(f"{len(undelivered)} message(s) sent to the task arrived after it finished")
-        if not task.persistent:
-            from bub.builtin.shell_manager import shell_manager
+        try:
+            fw = getattr(task._config.agent, "framework", None) if task._config is not None else None
+            inbox = fw.get_steering_inbox() if fw is not None else None
+            key: TurnState = {"session_id": task.session_id, "_runtime_thread_id": task.thread_id}
+            if inbox is not None:
+                try:
+                    if undelivered := await inbox.drain_messages(key):
+                        task.errors.append(f"{len(undelivered)} message(s) sent to the task arrived after it finished")
+                except Exception as exc:
+                    logger.opt(exception=exc).warning("subagent.drain_failed task_id={}", task.task_id)
+                    task.errors.append(f"cleanup failed while draining messages: {str(exc) or type(exc).__name__}")
+            if not task.persistent:
+                from bub.builtin.shell_manager import shell_manager
 
-            await shell_manager.terminate_session(task.session_id)
-        task._done.set()
+                try:
+                    await shell_manager.terminate_session(task.session_id)
+                except Exception as exc:
+                    logger.opt(exception=exc).warning("subagent.shell_cleanup_failed task_id={}", task.task_id)
+                    task.errors.append(f"cleanup failed while stopping shells: {str(exc) or type(exc).__name__}")
+        finally:
+            task._done.set()
         await self._emit(task, SubagentFinished(state=task._parent_state, task=task))
 
 
@@ -545,10 +585,8 @@ async def deliver_subagent_results(event: MessagesPending) -> None:
         return
 
     def collect() -> None:
-        for task in subagent_manager.tasks():
-            if not task.delivered and task._done.is_set() and _matches_parent(task, event.state):
-                task.delivered = True
-                event.messages.append([render_notification(task)])
+        for task in subagent_manager.collect_notifications(event.state):
+            event.messages.append([render_notification(task)])
 
     collect()
     if event.step_ended and not event.messages and (turn_tasks := subagent_manager.unread(event.state)):
@@ -610,10 +648,11 @@ async def subagent_wait(
 ) -> list[SubAgentResult]:
     """Wait up to timeout_seconds for subagent tasks (0 checks without waiting); defaults to unread session tasks."""
     _reject_nested(context)
+    sid = str(context.state.get("session_id") or "")
     tasks = (
         [subagent_manager.get(i) for i in task_ids]
         if task_ids
-        else [t for t in subagent_manager.tasks() if not t.delivered and _matches_parent(t, context.state)]
+        else [t for t in subagent_manager.tasks(sid) if not t.delivered]
     )
     await subagent_manager.wait(tasks, max(0, timeout_seconds))
     return [t.result() for t in tasks]
