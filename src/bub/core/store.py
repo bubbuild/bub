@@ -576,6 +576,7 @@ class TapeFile:
         self._lock = threading.Lock()
         self._read_entries: list[TapeEntry] = []
         self._read_offset = 0
+        self._needs_newline = False
 
     def _next_id(self) -> int:
         if self._read_entries:
@@ -585,6 +586,7 @@ class TapeFile:
     def _reset(self) -> None:
         self._read_entries = []
         self._read_offset = 0
+        self._needs_newline = False
 
     def reset(self) -> None:
         with self._lock:
@@ -609,6 +611,7 @@ class TapeFile:
         with self.path.open("r", encoding="utf-8") as handle:
             handle.seek(self._read_offset)
             for raw_line in handle:
+                self._needs_newline = not raw_line.endswith("\n")
                 line = raw_line.strip()
                 if not line:
                     continue
@@ -652,6 +655,8 @@ class TapeFile:
             with self.path.open("a", encoding="utf-8") as handle:
                 next_id = self._next_id()
                 stored = TapeEntry(next_id, entry.kind, dict(entry.payload), dict(entry.meta), entry.date)
-                handle.write(json.dumps(asdict(stored), ensure_ascii=False) + "\n")
+                prefix = "\n" if self._needs_newline else ""
+                handle.write(prefix + json.dumps(asdict(stored), ensure_ascii=False) + "\n")
+                self._needs_newline = False
                 self._read_entries.append(stored)
                 self._read_offset = handle.tell()
