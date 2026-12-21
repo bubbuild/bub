@@ -19,6 +19,7 @@ from bub.builtin.subagents import (
     SubagentOutput,
     SubAgentResult,
     SubagentStarted,
+    discover_subagent_profiles,
     run_subagent,
     subagent_cancel,
     subagent_manager,
@@ -738,18 +739,28 @@ async def test_send_rejects_a_finished_temporary_session() -> None:
 
 @pytest.mark.asyncio
 async def test_subagent_publishes_its_lifecycle_events(runtime: BubAgent, provider_transport: ProviderService) -> None:
+    provider_transport.reply_chat(calls=[call("tests_lookup", "t1")])
     provider_transport.reply_chat("child answer")
     seen: list[SubagentEvent] = []
     runtime.events.on(SubagentEvent, seen.append)
 
-    result = await run_child(parent_context(runtime), prompt="task")
+    result = await run_child(parent_context(runtime), prompt="task", model="openai:custom")
 
     assert isinstance(seen[0], SubagentStarted)
     assert isinstance(seen[-1], SubagentFinished)
     assert {type(event) for event in seen[1:-1]} == {SubagentOutput}
     assert [event.event.kind for event in seen[1:-1] if isinstance(event, SubagentOutput)][-1] == "final"
-    assert seen[-1].task.task_id == result["task_id"]
-    assert seen[-1].task.status == "completed"
+    task = seen[-1].task
+    assert task.task_id == result["task_id"]
+    assert task.status == "completed"
+    assert task.model == "openai:custom"
+    assert task.steps == 2
+    assert task.tool_calls == 1
+    assert task.last_tool == "tests_lookup"
+    assert task.usage is not None
+    assert task.started_at is not None
+    assert task.ended_at is not None
+    assert task.ended_at >= task.started_at
     assert seen[-1].state["session_id"] == "parent"
 
 
@@ -813,3 +824,143 @@ async def test_subagent_task_records_the_tool_call_that_started_it(
     await run_parent(runtime, "delegate")
 
     assert [event.task.parent_call_id for event in started] == ["call-42"]
+
+
+@pytest.mark.asyncio
+async def test_runner_init_failure_settles_task_and_notifies_parent(
+    runtime: BubAgent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import bub.builtin.settings as settings_mod
+
+    subagent_manager._slots = None
+    monkeypatch.setattr(settings_mod, "load_settings", lambda: (_ for _ in ()).throw(RuntimeError("bad settings")))
+
+    started = await run_subagent.run(prompt="task", timeout_seconds=5, context=parent_context(runtime))
+    task = subagent_manager.get(started["task_id"])
+    await task._runner
+
+    assert task.done
+    assert task.status == "failed"
+    assert task.errors == ["bad settings"]
+    assert task.delivered
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    [message] = await inbox.drain_messages(dict(PARENT_KEY))
+    assert f'task_id="{task.task_id}" status="failed"' in message.content
+
+
+@pytest.mark.asyncio
+async def test_parent_notification_uses_snapshot_routing_key(
+    runtime: BubAgent, provider_transport: ProviderService
+) -> None:
+    provider_transport.reply_chat("child done")
+    context = parent_context(runtime)
+
+    started = await run_subagent.run(prompt="task", context=context)
+    context.state["_runtime_thread_id"] = "thread-mutated"
+    task = subagent_manager.get(started["task_id"])
+    await task._runner
+
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    [message] = await inbox.drain_messages(dict(PARENT_KEY))
+    assert "child done" in message.content
+    assert await inbox.drain_messages({"session_id": "parent", "_runtime_thread_id": "thread-mutated"}) == []
+
+
+@pytest.mark.asyncio
+async def test_failed_steer_leaves_task_undelivered(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider_transport.reply_chat("child done")
+
+    async def fail_steer(**_: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(runtime.framework, "steer_message", fail_steer)
+
+    started = await run_subagent.run(prompt="task", context=parent_context(runtime))
+    task = subagent_manager.get(started["task_id"])
+    await task._runner
+
+    assert task.done
+    assert not task.delivered
+
+
+@pytest.mark.asyncio
+async def test_repeated_cancellation_during_runner_settlement_completes_notification(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider_transport.reply_chat("child done")
+    cleanup_entered = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    terminate_session = shell_manager.terminate_session
+
+    async def pause_cleanup(session_id: str) -> int:
+        if session_id == task.session_id:
+            cleanup_entered.set()
+            await release_cleanup.wait()
+        return await terminate_session(session_id)
+
+    monkeypatch.setattr(shell_manager, "terminate_session", pause_cleanup)
+    started = await run_subagent.run(prompt="task", context=parent_context(runtime))
+    task = subagent_manager.get(started["task_id"])
+    assert task._runner is not None
+
+    try:
+        async with asyncio.timeout(5):
+            await cleanup_entered.wait()
+            task._runner.cancel()
+            await asyncio.sleep(0)
+            task._runner.cancel()
+            release_cleanup.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task._runner
+    finally:
+        release_cleanup.set()
+
+    assert task._done.is_set()
+    assert task.delivered
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    [message] = await inbox.drain_messages(dict(PARENT_KEY))
+    assert f'task_id="{task.task_id}"' in message.content
+
+
+@pytest.mark.asyncio
+async def test_send_continuation_intersects_current_allowed_skills() -> None:
+    agent = FakeAgent()
+    initial_ctx = FakeContext({"_runtime_agent": agent, "allowed_skills": ["alpha", "beta"]})
+    first = await run_child(initial_ctx, prompt="first", session="named/skills", allowed_skills=["alpha", "beta"])
+
+    restricted_ctx = FakeContext({"_runtime_agent": agent, "allowed_skills": ["beta"]})
+    continued = await subagent_send.run(task_id=first["task_id"], message="next", context=restricted_ctx)
+    await subagent_wait.run(task_ids=[continued["task_id"]], context=restricted_ctx)
+
+    assert [call["allowed_skills"] for call in agent.calls] == [["alpha", "beta"], ["beta"]]
+
+
+def test_profile_discovery_handles_whitespace_malformed_and_precedence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    workspace = tmp_path / "ws"
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", lambda: home)
+    ws_dir = workspace / ".agents" / "agents"
+    home_dir = home / ".agents" / "agents"
+    ws_dir.mkdir(parents=True)
+    home_dir.mkdir(parents=True)
+
+    (home_dir / "shared.md").write_text("---\ndescription: Home shared\n---\nHome body", encoding="utf-8")
+    (ws_dir / "shared.md").write_text(
+        "  ---  \ndescription: Workspace shared\ntimeout_seconds: true\n  ---  \nWorkspace body\n", encoding="utf-8"
+    )
+    (ws_dir / "missing_desc.md").write_text("---\nname: broken\n---\nNo desc", encoding="utf-8")
+    (ws_dir / "bad_yaml.md").write_text("---\ndescription: [unclosed\n---\nBody", encoding="utf-8")
+
+    profiles = discover_subagent_profiles(workspace)
+
+    assert list(profiles) == ["shared"]
+    assert profiles["shared"].description == "Workspace shared"
+    assert profiles["shared"].instructions == "Workspace body"
+    assert profiles["shared"].timeout_seconds is None
