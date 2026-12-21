@@ -12,6 +12,11 @@ overrides:
   # https://github.com/advisories/GHSA-37g9-w4hg-h9qr
   '@cloudflare/vite-plugin>ws': ^8.23.1
   miniflare>ws: ^8.23.1
+  # https://github.com/advisories/GHSA-9j36-46c5-8qff
+  # https://github.com/advisories/GHSA-4x64-245j-54h4
+  # https://github.com/advisories/GHSA-2xp8-p559-r942
+  css-select>css-what: ^8.1.0
+  svgo>css-what: ^8.1.0
 
 # Packages that are not listed here keep their install scripts disabled.
 allowBuilds:
