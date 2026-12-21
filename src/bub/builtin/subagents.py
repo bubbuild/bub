@@ -276,7 +276,7 @@ class SubagentManager:
                 )
                 if mark_delivered:
                     for t in task_list:
-                        if t._done.is_set():
+                        if t.done:
                             t.delivered = True
             finally:
                 for w in waiters:

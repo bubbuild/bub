@@ -1065,3 +1065,39 @@ async def test_gateway_promotes_settled_subagent_after_final_step(
     assert "child done" in pending.content
     assert pending.context["thread_id"] == "t1"
     assert task.delivered
+
+
+@pytest.mark.asyncio
+async def test_zero_timeout_wait_during_cleanup_does_not_duplicate_delivery(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider_transport.reply_chat("child done")
+    context = parent_context(runtime)
+    cleanup_entered = asyncio.Event()
+    release_cleanup = asyncio.Event()
+    terminate_session = shell_manager.terminate_session
+
+    async def pause_cleanup(session_id: str) -> int:
+        if session_id == task.session_id:
+            cleanup_entered.set()
+            await release_cleanup.wait()
+        return await terminate_session(session_id)
+
+    monkeypatch.setattr(shell_manager, "terminate_session", pause_cleanup)
+    started = await run_subagent.run(prompt="task", context=context)
+    task = subagent_manager.get(started["task_id"])
+
+    try:
+        async with asyncio.timeout(5):
+            await cleanup_entered.wait()
+            [polled] = await subagent_wait.run(task_ids=[task.task_id], timeout_seconds=0, context=context)
+            release_cleanup.set()
+            await task._runner
+    finally:
+        release_cleanup.set()
+        await task._runner
+
+    assert polled["status"] == "completed"
+    assert polled["output"] == "child done"
+    assert task.delivered
+    assert await drain_notifications(runtime) == []
