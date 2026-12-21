@@ -111,13 +111,13 @@ class SubagentTask:
     started_at: float | None = None
     ended_at: float | None = None
     delivered: bool = False
-    _parent_key: TurnState = field(default_factory=dict, repr=False)
+    _parent_thread_id: str = field(default="", repr=False)
     _config: _RunConfig | None = field(default=None, repr=False)
     _events: EventBus | None = field(default=None, repr=False)
     _parent_state: TurnState = field(default_factory=dict, repr=False)
     _runner: asyncio.Task[None] | None = field(default=None, repr=False)
+    _settlement: asyncio.Task[None] | None = field(default=None, repr=False)
     _done: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
-    _waiters: int = field(default=0, repr=False)
 
     @property
     def done(self) -> bool:
@@ -170,7 +170,7 @@ class SubagentManager:
         try:
             yield
         finally:
-            await self._cancel_tasks([t for t in self._tasks.values() if not t.done])
+            await self._cancel_tasks([t for t in self._tasks.values() if not t._done.is_set()])
 
     def get(self, task_id: str) -> SubagentTask:
         if (task := self._tasks.get(task_id.strip())) is None:
@@ -183,7 +183,11 @@ class SubagentManager:
         ]
 
     def unread(self, state: TurnState) -> list[SubagentTask]:
-        return [t for t in self._tasks.values() if t._parent_state is state and not t.delivered]
+        return [
+            t
+            for t in self._tasks.values()
+            if t._parent_state is state and not t.delivered and _matches_parent(t, state)
+        ]
 
     async def start(
         self,
@@ -203,9 +207,6 @@ class SubagentManager:
             else next((str(p.get("text", "")) for p in prompt if p.get("type") == "text"), "")
         )
         desc = description or next((s for line in text.splitlines() if (s := line.strip())), "")[:120]
-        parent_key: TurnState = {"session_id": context.state.get("session_id")}
-        if parent_thread := context.state.get("_runtime_thread_id"):
-            parent_key["_runtime_thread_id"] = parent_thread
         task = SubagentTask(
             task_id=tid,
             session_id=session if persistent else f"temp/{tid}",
@@ -215,7 +216,7 @@ class SubagentManager:
             profile=profile,
             persistent=persistent,
             parent_call_id=getattr(context, "call_id", None),
-            _parent_key=parent_key,
+            _parent_thread_id=str(context.state.get("_runtime_thread_id") or ""),
             _config=config,
             _events=getattr(context, "events", None),
             _parent_state=context.state,
@@ -230,46 +231,34 @@ class SubagentManager:
         )
         return task
 
-    async def wait(self, tasks: Iterable[SubagentTask], timeout: float | None, *, any_task: bool = False) -> None:
+    async def wait(
+        self,
+        tasks: Iterable[SubagentTask],
+        timeout: float | None,
+        *,
+        any_task: bool = False,
+        mark_delivered: bool = True,
+    ) -> None:
         if not (task_list := list(tasks)):
             return
-        for t in task_list:
-            t._waiters += 1
-        waiters = [asyncio.ensure_future(t.wait()) for t in task_list]
+        waiters = [asyncio.create_task(t.wait()) for t in task_list]
         try:
-            try:
-                await asyncio.wait(
-                    waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED if any_task else asyncio.ALL_COMPLETED
-                )
+            await asyncio.wait(
+                waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED if any_task else asyncio.ALL_COMPLETED
+            )
+            if mark_delivered:
                 for t in task_list:
-                    t.delivered = t.delivered or t.done
-            finally:
-                for w in waiters:
-                    w.cancel()
-                for t in task_list:
-                    t._waiters -= 1
-        except asyncio.CancelledError:
-            await finish_cleanup(asyncio.create_task(self._notify_all(task_list)))
-            raise
-
-    async def _notify_all(self, tasks: list[SubagentTask]) -> None:
-        for t in tasks:
-            await self._notify(t)
+                    if t._done.is_set():
+                        t.delivered = True
+        finally:
+            for w in waiters:
+                w.cancel()
 
     async def cancel(self, task_id: str) -> SubagentTask:
         task = self.get(task_id)
-        task._waiters += 1
-        try:
-            if task.done:
-                await task.wait()
-            else:
-                await self._cancel_tasks([task])
-            task.delivered = True
-            return task
-        finally:
-            task._waiters -= 1
-            if not task.delivered:
-                await finish_cleanup(asyncio.create_task(self._notify(task)))
+        await self._cancel_tasks([task])
+        task.delivered = True
+        return task
 
     async def cancel_session(self, parent_session_id: str) -> int:
         running = [t for t in self.tasks(parent_session_id) if not t.done]
@@ -277,27 +266,28 @@ class SubagentManager:
         return len(running)
 
     async def steer(self, task: SubagentTask, message: str) -> bool:
-        if task.done or task._config is None:
+        from bub.channels.message import ChannelMessage
+
+        if task.done or task._config is None or (fw := getattr(task._config.agent, "framework", None)) is None:
             return False
+        msg = ChannelMessage(
+            session_id=task.session_id, channel=SUBAGENT_CHANNEL, chat_id=task.task_id, content=message
+        )
         key: TurnState = {"session_id": task.session_id, "_runtime_thread_id": task.thread_id}
-        return await self._steer_raw(task._config.agent, task.session_id, task.task_id, message, key)
+        return bool(await fw.steer_message(message=msg, session_id=task.session_id, state=key))
 
     async def _cancel_tasks(self, tasks: list[SubagentTask]) -> None:
         if not tasks:
             return
-        runners = [t._runner for t in tasks if t._runner is not None and not t._runner.done()]
+        runners = [t._runner for t in tasks if not t.done and t._runner is not None and not t._runner.done()]
         for r in runners:
             r.cancel()
 
-        async def settle_cancelled() -> None:
+        async def settle() -> None:
             await asyncio.gather(*runners, return_exceptions=True)
-            for t in tasks:
-                if not t.done:
-                    t.status = "cancelled"
-                    t.ended_at = time.time()
-                    await self._settle(t)
+            await asyncio.gather(*(self._settle_once(t) for t in tasks))
 
-        await finish_cleanup(asyncio.create_task(settle_cancelled()))
+        await finish_cleanup(asyncio.create_task(settle()))
 
     async def _emit(self, task: SubagentTask, event: SubagentEvent) -> None:
         if task._events is None:
@@ -306,14 +296,6 @@ class SubagentManager:
             await task._events.emit(event)
         except Exception:
             logger.exception("subagent.event_handler_failed event={}", type(event).__name__)
-
-    async def _steer_raw(self, agent: BubAgent, session_id: str, chat_id: str, content: str, state: TurnState) -> bool:
-        from bub.channels.message import ChannelMessage
-
-        if (fw := getattr(agent, "framework", None)) is None:
-            return False
-        msg = ChannelMessage(session_id=session_id, channel=SUBAGENT_CHANNEL, chat_id=chat_id, content=content)
-        return bool(await fw.steer_message(message=msg, session_id=session_id, state=state))
 
     async def _consume(self, task: SubagentTask, stream: Any) -> None:
         pending: list[str] = []
@@ -392,8 +374,16 @@ class SubagentManager:
             task.status = "failed"
             task.errors.append(str(exc) or type(exc).__name__)
         finally:
-            task.ended_at = time.time()
-            await finish_cleanup(asyncio.create_task(self._settle(task)))
+            await finish_cleanup(self._settle_once(task))
+
+    def _settle_once(self, task: SubagentTask) -> asyncio.Task[None]:
+        if task._settlement is None:
+            if not task.done:
+                task.status = "cancelled"
+            if task.ended_at is None:
+                task.ended_at = time.time()
+            task._settlement = asyncio.create_task(self._settle(task), name=f"subagent-settle {task.task_id}")
+        return task._settlement
 
     async def _settle(self, task: SubagentTask) -> None:
         fw = getattr(task._config.agent, "framework", None) if task._config is not None else None
@@ -407,30 +397,6 @@ class SubagentManager:
             await shell_manager.terminate_session(task.session_id)
         task._done.set()
         await self._emit(task, SubagentFinished(state=task._parent_state, task=task))
-        await self._notify(task)
-
-    async def _notify(self, task: SubagentTask) -> None:
-        if (
-            task.delivered
-            or task._waiters
-            or not task._done.is_set()
-            or task._config is None
-            or getattr(task._config.agent, "framework", None) is None
-        ):
-            return
-        task.delivered = True
-        sent = False
-        try:
-            sent = await self._steer_raw(
-                task._config.agent,
-                task.parent_session_id,
-                task.task_id,
-                render_notification(task),
-                dict(task._parent_key),
-            )
-        finally:
-            if not sent:
-                task.delivered = False
 
 
 subagent_manager = SubagentManager()
@@ -531,6 +497,14 @@ def _reject_nested(context: ToolContext) -> None:
         raise RuntimeError("subagents cannot start or manage nested subagents")
 
 
+def _matches_parent(task: SubagentTask, state: TurnState) -> bool:
+    if session_id := str(state.get("session_id") or ""):
+        return task.parent_session_id == session_id and task._parent_thread_id == str(
+            state.get("_runtime_thread_id") or ""
+        )
+    return task._parent_state is state
+
+
 def _child_tools(
     agent: BubAgent, state: TurnState, requested: list[str] | None, *, inherit: bool = False
 ) -> set[str] | None:
@@ -567,16 +541,19 @@ async def snapshot_tape(tape: Tape, step_messages: Iterable[republic.Message] = 
 
 
 async def deliver_subagent_results(event: MessagesPending) -> None:
-    if not event.step_ended:
+    if str(event.state.get("_runtime_thread_id") or "").startswith(SUBAGENT_THREAD_PREFIX):
         return
-    if not (tasks := subagent_manager.unread(event.state)):
-        return
-    if not event.messages:
-        await subagent_manager.wait(tasks, None, any_task=True)
-    for t in tasks:
-        if t.done:
-            t.delivered = True
-            event.messages.append([render_notification(t)])
+
+    def collect() -> None:
+        for task in subagent_manager.tasks():
+            if not task.delivered and task._done.is_set() and _matches_parent(task, event.state):
+                task.delivered = True
+                event.messages.append([render_notification(task)])
+
+    collect()
+    if event.step_ended and not event.messages and (turn_tasks := subagent_manager.unread(event.state)):
+        await subagent_manager.wait(turn_tasks, None, any_task=True, mark_delivered=False)
+        collect()
 
 
 @tool(name=SUBAGENT_TOOL_NAME, context=True, model=SubAgentInput, renderer=_render_result)
@@ -633,11 +610,10 @@ async def subagent_wait(
 ) -> list[SubAgentResult]:
     """Wait up to timeout_seconds for subagent tasks (0 checks without waiting); defaults to unread session tasks."""
     _reject_nested(context)
-    sid = str(context.state.get("session_id") or "")
     tasks = (
         [subagent_manager.get(i) for i in task_ids]
         if task_ids
-        else [t for t in subagent_manager.tasks(sid) if not t.delivered]
+        else [t for t in subagent_manager.tasks() if not t.delivered and _matches_parent(t, context.state)]
     )
     await subagent_manager.wait(tasks, max(0, timeout_seconds))
     return [t.result() for t in tasks]
