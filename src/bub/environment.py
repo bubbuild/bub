@@ -253,7 +253,12 @@ class LocalEnvironment(Environment):
         return LocalProcess(process)
 
     async def read_text(self, path: str) -> str:
-        return await asyncio.to_thread(Path(path).read_text, encoding="utf-8")
+        def read() -> str:
+            # Keep line endings as they are on disk, so an edit can write them back unchanged.
+            with open(path, encoding="utf-8", newline="") as file:
+                return file.read()
+
+        return await asyncio.to_thread(read)
 
     async def read_bytes(self, path: str) -> bytes:
         return await asyncio.to_thread(Path(path).read_bytes)
@@ -262,7 +267,7 @@ class LocalEnvironment(Environment):
         def write() -> None:
             target = Path(path)
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8")
+            target.write_text(content, encoding="utf-8", newline="")
 
         await asyncio.to_thread(write)
 
