@@ -490,13 +490,20 @@ class ForkTapeStore:
                 entry.meta[FORK_META_KEY] = self._fork_id
                 if self._copied_dates is not None:
                     self._copied_dates.setdefault(tape, set()).add(entry.date)
-                try:
-                    await self._parent.append(tape, entry)
-                except asyncio.CancelledError:
-                    # A store that writes in a thread completes the write; do not repeat it.
-                    self._flushed[tape] = start + offset
-                    raise
+                # Keep the lock until even a thread-backed write has settled.
+                write = asyncio.create_task(self._parent.append(tape, entry))
+                cancelled = None
+                while not write.done():
+                    try:
+                        await asyncio.wait({write})
+                    except asyncio.CancelledError as exc:
+                        cancelled = exc
+                if cancelled is not None and write.exception() is not None:
+                    raise cancelled from write.exception()
+                write.result()
                 self._flushed[tape] = start + offset
+                if cancelled is not None:
+                    raise cancelled
             return len(entries)
 
     async def _write_through_flush(self, tape: str) -> None:

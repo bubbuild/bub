@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from bub.core.store import AsyncTapeStoreAdapter, ForkTapeStore, InMemoryTapeStore, TapeQuery
@@ -161,6 +163,31 @@ async def test_write_through_fork_reset_replaces_parent_entries_at_once() -> Non
 
     await store.append("test-tape", TapeEntry.event(name="inside"))
     assert _names(parent.read("test-tape")) == ["inside"]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_write_through_preserves_pending_entry_exactly_once() -> None:
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    class PausedStore(AsyncTapeStoreAdapter):
+        async def append(self, tape: str, entry: TapeEntry) -> None:
+            started.set()
+            await release.wait()
+            await super().append(tape, entry)
+
+    parent = InMemoryTapeStore()
+    fork = ForkTapeStore(PausedStore(parent), "test-tape", write_through=True)
+    write = asyncio.create_task(fork.append("test-tape", TapeEntry.event("first", {})))
+    await started.wait()
+    write.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+
+    await fork.append("test-tape", TapeEntry.event("second", {}))
+    await fork.flush()
+    assert _names(parent.read("test-tape")) == ["first", "second"]
 
 
 @pytest.mark.asyncio
