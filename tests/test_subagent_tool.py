@@ -548,6 +548,88 @@ async def test_wait_returns_running_tasks_after_its_timeout() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cancel_returns_the_result_without_also_steering_it(runtime: BubAgent) -> None:
+    context = parent_context(runtime)
+    started = await run_subagent.run(prompt="task", context=context)
+
+    [result] = await subagent_cancel.run(task_id=started["task_id"], context=context)
+
+    assert result["status"] == "cancelled"
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    assert await inbox.drain_messages(dict(PARENT_KEY)) == []
+
+
+@pytest.mark.asyncio
+async def test_cancel_during_cleanup_leaves_the_finished_task_waitable(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider_transport.reply_chat("already done")
+    context = parent_context(runtime)
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    terminate_session = shell_manager.terminate_session
+    finished = []
+
+    async def pause_cleanup(session_id: str) -> int:
+        entered.set()
+        await release.wait()
+        return await terminate_session(session_id)
+
+    @runtime.events.on(SubagentFinished)
+    def on_finish(event: SubagentFinished) -> None:
+        finished.append(event.task.task_id)
+
+    monkeypatch.setattr(shell_manager, "terminate_session", pause_cleanup)
+    started = await run_subagent.run(prompt="task", context=context)
+    task = subagent_manager.get(started["task_id"])
+    async with asyncio.timeout(5):
+        await entered.wait()
+        asyncio.get_running_loop().call_soon(release.set)
+        [result] = await subagent_cancel.run(task_id=task.task_id, context=context)
+        assert result["output"] == "already done"
+        assert finished == [task.task_id]
+        await task.wait()
+
+
+@pytest.mark.asyncio
+async def test_interrupted_cancel_leaves_one_notification_for_the_parent(
+    runtime: BubAgent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    context = parent_context(runtime)
+    running = asyncio.Event()
+    cleaning = asyncio.Event()
+    release = asyncio.Event()
+    terminate_session = shell_manager.terminate_session
+
+    @runtime.events.on(SubagentStarted)
+    async def hold_child(event: SubagentStarted) -> None:
+        running.set()
+        await release.wait()
+
+    async def pause_cleanup(session_id: str) -> int:
+        cleaning.set()
+        await release.wait()
+        return await terminate_session(session_id)
+
+    monkeypatch.setattr(shell_manager, "terminate_session", pause_cleanup)
+    async with asyncio.timeout(5):
+        started = await run_subagent.run(prompt="task", context=context)
+        await running.wait()
+        cancel = asyncio.create_task(subagent_cancel.run(task_id=started["task_id"], context=context))
+        await cleaning.wait()
+        cancel.cancel()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await cancel
+
+    inbox = runtime.framework.get_steering_inbox()
+    assert inbox is not None
+    [message] = await inbox.drain_messages(dict(PARENT_KEY))
+    assert f'task_id="{started["task_id"]}" status="cancelled"' in message.content
+
+
+@pytest.mark.asyncio
 async def test_cancel_stops_a_subagent() -> None:
     agent = FakeAgent(block=True)
     context = FakeContext({"_runtime_agent": agent})
