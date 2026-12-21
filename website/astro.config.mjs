@@ -3,18 +3,12 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig, envField, fontProviders } from 'astro/config';
 import tailwindcss from '@tailwindcss/vite';
 import starlight from '@astrojs/starlight';
-import cloudflare from '@astrojs/cloudflare';
 import starlightLlmsTxt from 'starlight-llms-txt';
 import starlightPageActions from 'starlight-page-actions';
 import headingAnchors from './src/integrations/heading-anchors.mjs';
 import peleDiagrams from './src/integrations/pele.mjs';
 
-const astro_image_mode =
-  process.env.BUB_ASTRO_IMAGE_MODE ?? (process.argv.includes('dev') ? 'dev' : 'build');
-
-/** @type {import('@astrojs/cloudflare').Options['imageService']} */
-const image_service =
-  astro_image_mode === 'dev' ? 'cloudflare' : { build: 'compile', runtime: 'passthrough' };
+const isDev = process.argv.includes('dev');
 
 export default defineConfig({
   // Preserve HTML-aware spacing between inline elements after the Astro 7 upgrade.
@@ -24,16 +18,6 @@ export default defineConfig({
     prefetchAll: true,
     defaultStrategy: 'hover',
   },
-  // The site has no per-user state; avoid provisioning an unused SESSION KV namespace.
-  session: false,
-  // The site is fully prerendered; Cloudflare Workers serves the generated static assets.
-  adapter: cloudflare({
-    // Prefer an explicit mode from the calling command so local docs workflows
-    // stay deterministic. Fall back to the Astro command name for direct
-    // `pnpm dev` / `pnpm build` usage inside `website/`.
-    imageService: image_service,
-    prerenderEnvironment: 'node',
-  }),
   site: process.env.SITE_URL ?? 'https://bub.build',
   fonts: [
     {
@@ -81,8 +65,7 @@ export default defineConfig({
     // optimized deps and a running dev server answers with "There is a new
     // version of the pre-bundle" instead of hot-reloading.
     cacheDir:
-      process.env.VITE_CACHE_DIR ??
-      (astro_image_mode === 'dev' ? 'node_modules/.vite' : 'node_modules/.vite-build'),
+      process.env.VITE_CACHE_DIR ?? (isDev ? 'node_modules/.vite' : 'node_modules/.vite-build'),
     plugins: [tailwindcss()],
     resolve: {
       alias: {
