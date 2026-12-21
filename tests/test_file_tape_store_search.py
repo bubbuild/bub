@@ -36,7 +36,7 @@ def test_file_search_matches_persisted_payload(tmp_path: Path, content: str, que
     assert search._query == query
 
 
-@pytest.mark.parametrize("limit", [1, 2, 10])
+@pytest.mark.parametrize("limit", [0, 1, 2, 10])
 def test_fuzzy_search_preserves_filters_order_deduplication_and_limit(tmp_path: Path, limit: int) -> None:
     store = FuzzyFileTapeStore(tmp_path)
     entries = [
