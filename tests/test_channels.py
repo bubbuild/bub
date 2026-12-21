@@ -2011,7 +2011,10 @@ def _async_return(value):
 
 
 @pytest.mark.parametrize("redirected", [False, True])
-def test_run_preserves_output_and_reports_status_only_on_a_terminal(redirected: bool) -> None:
+def test_run_preserves_output_and_reports_status_only_on_a_terminal(
+    redirected: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BUB_HOME", str(tmp_path))
     script = textwrap.dedent(
         """
         from bub.framework import BubFramework
