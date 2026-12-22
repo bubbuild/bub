@@ -12,7 +12,6 @@ from bub import config
 from bub.application import Outcome, WorkChanged
 from bub.channels.admission import AdmitDecision, SessionTurnController, TurnSnapshot
 from bub.channels.base import Channel, Interface, Lifecycle
-from bub.channels.contracts import MessageHandler
 from bub.channels.handler import BufferedMessageHandler
 from bub.channels.message import ChannelMessage
 from bub.configure import Settings, ensure_config
@@ -113,7 +112,7 @@ class ChannelManager:
         self._work_publication: asyncio.Task[WorkChanged] | None = None
         self._started_channels: list[Channel] | None = None
         self._session_controllers: dict[str, SessionTurnController] = {}
-        self._session_handlers: dict[str, MessageHandler] = {}
+        self._session_handlers: dict[str, BufferedMessageHandler] = {}
 
     async def on_receive(self, message: ChannelMessage) -> None:
         channel = message.channel
@@ -121,25 +120,20 @@ class ChannelManager:
         if channel not in self._channels:
             logger.warning(f"Received message from unknown channel '{channel}', ignoring.")
             return
+        if not self._channels[channel].needs_debounce:
+            await self._enqueue(message)
+            return
         if session_id not in self._session_handlers:
-            handler: MessageHandler
-            if self._channels[channel].needs_debounce:
-                handler = BufferedMessageHandler(
-                    self._enqueue,
-                    active_time_window=self._settings.active_time_window,
-                    max_wait_seconds=self._settings.max_wait_seconds,
-                    debounce_seconds=self._settings.debounce_seconds,
-                )
-            else:
-                handler = self._enqueue
-            self._session_handlers[session_id] = handler
+            self._session_handlers[session_id] = BufferedMessageHandler(
+                self._enqueue,
+                on_batch=self._enqueue,
+                active_time_window=self._settings.active_time_window,
+                max_wait_seconds=self._settings.max_wait_seconds,
+                debounce_seconds=self._settings.debounce_seconds,
+            )
         await self._session_handlers[session_id](message)
 
-    async def _enqueue(self, message: ChannelMessage) -> None:
-        handler = self._session_handlers.get(message.session_id)
-        discarded = None
-        if message.kind != "command" and isinstance(handler, BufferedMessageHandler):
-            discarded = handler.discarded
+    async def _enqueue(self, message: ChannelMessage, discarded: asyncio.Event | None = None) -> None:
         await self._messages.put((message, discarded))
         self._admitting = True
         self._notify_work()
@@ -197,8 +191,6 @@ class ChannelManager:
 
     def _discard_buffered_messages(self, session_id: str | None = None) -> None:
         for raw_id, handler in self._session_handlers.items():
-            if not isinstance(handler, BufferedMessageHandler):
-                continue
             if session_id is None or (handler.resolved_session_id or raw_id) == session_id:
                 handler.discard_pending()
 
@@ -388,7 +380,7 @@ class ChannelManager:
         session_id = await self.framework.resolve_session(message)
         # Debounce buffers are keyed by the channel ID, but quit uses the resolved ID.
         handler = self._session_handlers.get(message.session_id)
-        if isinstance(handler, BufferedMessageHandler):
+        if handler is not None:
             handler.resolved_session_id = session_id
         message.session_id = session_id
         return session_id

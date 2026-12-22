@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 
 from loguru import logger
 
@@ -10,9 +11,16 @@ class BufferedMessageHandler:
     """A message handler that buffers incoming messages and processes them in batch with debounce and active time window."""
 
     def __init__(
-        self, handler: MessageHandler, *, active_time_window: float, max_wait_seconds: float, debounce_seconds: float
+        self,
+        handler: MessageHandler,
+        *,
+        active_time_window: float,
+        max_wait_seconds: float,
+        debounce_seconds: float,
+        on_batch: Callable[[ChannelMessage, asyncio.Event], Awaitable[None]] | None = None,
     ) -> None:
         self._handler = handler
+        self._on_batch = on_batch
         self._pending_messages: list[ChannelMessage] = []
         self._last_active_time: float | None = None
         self._event = asyncio.Event()
@@ -21,7 +29,7 @@ class BufferedMessageHandler:
         self._loop = asyncio.get_running_loop()
 
         self.resolved_session_id: str | None = None
-        self.discarded = asyncio.Event()
+        self._discarded = asyncio.Event()
         self.active_time_window = active_time_window
         self.max_wait_seconds = max_wait_seconds
         self.debounce_seconds = debounce_seconds
@@ -45,8 +53,8 @@ class BufferedMessageHandler:
     def discard_pending(self) -> None:
         """Drop the batch on explicit stop. Ordinary task cancellation keeps it for retry."""
         # Already flushed batches can be behind a command in the manager's queue.
-        self.discarded.set()
-        self.discarded = asyncio.Event()
+        self._discarded.set()
+        self._discarded = asyncio.Event()
         self._pending_messages.clear()
         if self._timer is not None:
             self._timer.cancel()
@@ -66,7 +74,10 @@ class BufferedMessageHandler:
             self._pending_messages.clear()
         finally:
             self._clear_processing(current)
-        await self._handler(message)
+        if self._on_batch is None:
+            await self._handler(message)
+        else:
+            await self._on_batch(message, self._discarded)
 
     async def __call__(self, message: ChannelMessage) -> None:
         now = self._loop.time()

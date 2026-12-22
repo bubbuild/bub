@@ -298,6 +298,34 @@ async def test_buffered_handler_passes_commands_through_immediately() -> None:
 
 
 @pytest.mark.asyncio
+async def test_buffered_handler_invalidates_only_batches_flushed_before_discard() -> None:
+    commands: list[str] = []
+    batches: asyncio.Queue[tuple[str, asyncio.Event]] = asyncio.Queue()
+
+    async def receive(message: ChannelMessage) -> None:
+        commands.append(message.content)
+
+    async def receive_batch(message: ChannelMessage, discarded: asyncio.Event) -> None:
+        await batches.put((message.content, discarded))
+
+    handler = BufferedMessageHandler(
+        receive, active_time_window=10, max_wait_seconds=10, debounce_seconds=0, on_batch=receive_batch
+    )
+    await handler(_message("old", is_active=True))
+    old, discarded = await asyncio.wait_for(batches.get(), timeout=1)
+    assert not discarded.is_set()
+    await handler(_message(",quit", kind="command"))
+    handler.discard_pending()
+    await handler(_message("new", is_active=True))
+    new, current = await asyncio.wait_for(batches.get(), timeout=1)
+
+    assert commands == [",quit"]
+    assert (old, new) == ("old", "new")
+    assert discarded.is_set()
+    assert not current.is_set()
+
+
+@pytest.mark.asyncio
 async def test_buffered_handler_filters_and_batches_ordinary_comma_text() -> None:
     handled: list[str] = []
     received = asyncio.Event()
@@ -645,7 +673,7 @@ async def test_channel_manager_on_receive_uses_buffer_for_debounced_channel(
 
     class StubBufferedMessageHandler:
         def __init__(
-            self, handler, *, active_time_window: float, max_wait_seconds: float, debounce_seconds: float
+            self, handler, *, active_time_window: float, max_wait_seconds: float, debounce_seconds: float, on_batch
         ) -> None:
             self.handler = handler
             self.settings = (active_time_window, max_wait_seconds, debounce_seconds)
