@@ -20,6 +20,7 @@ from bub.channels.contracts import MessageHandler
 from bub.channels.message import ChannelMessage, MediaItem, MediaType, format_front_matter_message
 from bub.configure import Settings, ensure_config
 from bub.core.commands import strip_command_prefix, validate_command_prefix
+from bub.core.tools import render_result
 from bub.utils import exclude_none
 
 
@@ -216,12 +217,11 @@ class TelegramChannel(Channel):
 
     async def send(self, message: ChannelMessage) -> None:
         chat_id = message.chat_id
-        content = message.content
-        try:
-            data = json.loads(content)
-            text = data.get("message", "")
-        except json.JSONDecodeError:
-            text = content
+        text = message.content
+        with contextlib.suppress(json.JSONDecodeError):
+            data = json.loads(text)
+            if isinstance(data, dict) and "message" in data:
+                text = render_result(data["message"])
         if not text.strip():
             return
         await self._app.bot.send_message(chat_id=chat_id, text=text)
