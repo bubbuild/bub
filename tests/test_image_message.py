@@ -216,6 +216,24 @@ async def test_telegram_sticker_media_matches_its_format(
     assert [(item.type, item.mime_type) for item in items] == [(media_type, mime_type)]
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "msg_type, fields, expected",
+    [
+        ("audio", {"title": "Demo", "performer": None}, "[Audio: Demo (3s)] Caption: what song is this?"),
+        ("audio", {"title": "Demo", "performer": "Ann"}, "[Audio: Ann - Demo (3s)] Caption: what song is this?"),
+        ("voice", {}, "[Voice message: 3s] Caption: what song is this?"),
+    ],
+)
+async def test_telegram_audio_and_voice_keep_their_caption(msg_type: str, fields: dict, expected: str) -> None:
+    media = SimpleNamespace(file_id="aud", file_size=None, duration=3, mime_type=None, **fields)
+    message = SimpleNamespace(caption="what song is this?", **{msg_type: media})
+
+    content, _ = await getattr(TelegramMessageParser(), f"_parse_{msg_type}")(message)
+
+    assert content == expected
+
+
 def test_extract_media_items_from_document_metadata() -> None:
     metadata = {
         "type": "document",

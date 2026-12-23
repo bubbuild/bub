@@ -398,6 +398,9 @@ class TelegramMessageParser:
         title = audio.title or "Unknown"
         performer = audio.performer or ""
         duration = audio.duration or 0
+        caption = getattr(message, "caption", None) or ""
+        formatted = f"[Audio: {performer} - {title} ({duration}s)]" if performer else f"[Audio: {title} ({duration}s)]"
+        formatted = f"{formatted} Caption: {caption}" if caption else formatted
         metadata = exclude_none({
             "file_id": audio.file_id,
             "mime_type": audio.mime_type or "audio/mpeg",
@@ -407,9 +410,7 @@ class TelegramMessageParser:
             "performer": audio.performer,
             "data_fetcher": lambda: self._download_media(audio.file_id, audio.file_size),
         })
-        if performer:
-            return f"[Audio: {performer} - {title} ({duration}s)]", metadata
-        return f"[Audio: {title} ({duration}s)]", metadata
+        return formatted, metadata
 
     async def _download_media(self, file_id: str, file_size: int | None) -> bytes | None:
         if not file_id:
@@ -476,15 +477,18 @@ class TelegramMessageParser:
     async def _parse_voice(self, message: Message) -> tuple[str, dict[str, Any] | None]:
         voice = getattr(message, "voice", None)
         duration = voice.duration if voice else 0
+        caption = getattr(message, "caption", None) or ""
+        formatted = f"[Voice message: {duration}s]"
+        formatted = f"{formatted} Caption: {caption}" if caption else formatted
         if voice is None:
-            return f"[Voice message: {duration}s]", None
+            return formatted, None
         metadata = exclude_none({
             "file_id": voice.file_id,
             "duration": voice.duration,
             "mime_type": voice.mime_type or "audio/ogg",
             "data_fetcher": lambda: self._download_media(voice.file_id, voice.file_size),
         })
-        return f"[Voice message: {duration}s]", metadata
+        return formatted, metadata
 
     async def _parse_document(self, message: Message) -> tuple[str, dict[str, Any] | None]:
         document = getattr(message, "document", None)
