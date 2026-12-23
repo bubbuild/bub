@@ -182,6 +182,40 @@ async def test_telegram_audio_parser_defaults_to_mpeg_mime_type() -> None:
     assert callable(media["data_fetcher"])
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("is_animated", "is_video", "mime_type", "media_type"),
+    [
+        (False, False, "image/webp", "image"),
+        (False, True, "video/webm", "video"),
+        (True, False, "application/x-tgsticker", "document"),
+    ],
+    ids=["static", "video", "animated"],
+)
+async def test_telegram_sticker_media_matches_its_format(
+    is_animated: bool, is_video: bool, mime_type: str, media_type: str
+) -> None:
+    parser = TelegramMessageParser()
+    message = SimpleNamespace(
+        sticker=SimpleNamespace(
+            file_id="stk",
+            file_size=None,
+            width=512,
+            height=512,
+            emoji="😀",
+            set_name="pack",
+            is_animated=is_animated,
+            is_video=is_video,
+        ),
+    )
+
+    content, media = await parser._parse_sticker(message)  # type: ignore[arg-type]
+    items = _extract_media_items({"type": "sticker", "media": media})
+
+    assert content == "[Sticker: 😀 from pack]"
+    assert [(item.type, item.mime_type) for item in items] == [(media_type, mime_type)]
+
+
 def test_extract_media_items_from_document_metadata() -> None:
     metadata = {
         "type": "document",
