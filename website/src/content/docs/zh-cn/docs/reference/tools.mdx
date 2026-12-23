@@ -82,7 +82,7 @@ fs.write(path, content)
 fs.edit(path, old, new, start=0)
 ```
 
-从第 `start` 行（从 `0` 开始）起，将文件中所有与 `old` 完全匹配的字面文本替换为 `new`；未找到匹配项时返回工具错误。
+从第 `start` 行（从 `0` 开始）起，将文件中所有与 `old` 完全匹配的字面文本替换为 `new`；`old` 为空或未找到匹配项时返回工具错误。
 
 ## 网页抓取 {#web}
 

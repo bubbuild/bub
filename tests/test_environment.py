@@ -128,6 +128,18 @@ async def test_fs_edit_rejects_negative_start(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_fs_edit_rejects_empty_old_text(tmp_path: Path) -> None:
+    environment = MemoryEnvironment()
+    context = _context(tmp_path, environment)
+
+    await builtin_tools.fs_write.run(path="a.py", content="x = 1\ny = 2\n", context=context)
+    with pytest.raises(ValueError, match="old must not be empty"):
+        await builtin_tools.fs_edit.run(path="a.py", old="", new="import os\n", context=context)
+
+    assert environment.files == {"/environment/work/a.py": "x = 1\ny = 2\n"}
+
+
+@pytest.mark.asyncio
 async def test_fs_edit_keeps_crlf_line_endings(tmp_path: Path) -> None:
     context = _context(tmp_path, LocalEnvironment(tmp_path))
     (tmp_path / "a.bat").write_bytes(b"x = 1\r\ny = 2\r\nz = 3\r\n")

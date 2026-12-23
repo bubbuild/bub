@@ -82,7 +82,7 @@ Writes complete UTF-8 text to `path` (creates missing parent directories automat
 fs.edit(path, old, new, start=0)
 ```
 
-Replaces all exact literal occurrences of `old` with `new` starting from line `start` (zero-based); returns a tool error if no match is found.
+Replaces all exact literal occurrences of `old` with `new` starting from line `start` (zero-based); returns a tool error if `old` is empty or no match is found.
 
 ## Web {#web}
 
