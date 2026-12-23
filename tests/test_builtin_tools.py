@@ -420,6 +420,27 @@ async def test_background_bash_exposes_output_via_bash_output(tmp_path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_bash_output_pages_through_a_finished_background_shell(tmp_path, monkeypatch) -> None:
+    manager = ShellManager()
+    monkeypatch.setattr(builtin_tools, "shell_manager", manager)
+    started = await bash.run(
+        command=_python_shell("print('first'); print('second')"), background=True, context=_tool_context(tmp_path)
+    )
+    shell_id = _shell_id(started)
+    shell = manager.get(shell_id)
+    async with asyncio.timeout(5):
+        await shell.process.wait()
+        await asyncio.gather(*shell.read_tasks)
+
+    first = await bash_output.run(shell_id=shell_id, limit=6)
+    assert first.endswith("next_offset: 6\noutput:\nfirst")
+    rest = await bash_output.run(shell_id=shell_id, offset=6)
+    assert "status: exited" in rest
+    assert rest.endswith("output:\nsecond")
+    assert manager._shells == {}
+
+
+@pytest.mark.asyncio
 async def test_kill_bash_terminates_background_process_and_releases_shell(tmp_path) -> None:
     started = await bash.run(
         command=_python_shell("import time; time.sleep(10)"),

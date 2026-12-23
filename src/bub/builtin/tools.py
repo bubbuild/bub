@@ -301,10 +301,13 @@ async def bash_output(shell_id: str, offset: int = 0, limit: int | None = None) 
     """Read buffered output from a background shell, with optional offset/limit for incremental polling."""
     shell = shell_manager.get(shell_id)
     if shell.returncode is not None:
-        await shell_manager.wait_closed(shell_id)
+        # Keep the shell until its output has been read to the end, so later pages stay available.
+        shell = await shell_manager.wait_closed(shell_id, release=False)
     output = shell.output
     start = max(0, min(offset, len(output)))
     end = len(output) if limit is None else min(len(output), start + max(0, limit))
+    if shell.returncode is not None and end == len(output):
+        shell_manager.release(shell_id)
     chunk = output[start:end].rstrip()
     exit_code = "null" if shell.returncode is None else str(shell.returncode)
     body = chunk or "(no output)"

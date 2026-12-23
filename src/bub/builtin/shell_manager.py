@@ -189,7 +189,11 @@ class ShellManager:
         await self._terminate_shells(shells)
         return len(shells)
 
-    async def wait_closed(self, shell_id: str) -> ManagedShell:
+    def release(self, shell_id: str) -> None:
+        """Forget a finished shell and its buffered output."""
+        self._shells.pop(shell_id, None)
+
+    async def wait_closed(self, shell_id: str, *, release: bool = True) -> ManagedShell:
         shell = self.get(shell_id)
         try:
             if shell.returncode is None:
@@ -205,7 +209,8 @@ class ShellManager:
         if self._is_running(shell):
             # The leader and its pipes can exit while redirected children remain alive.
             return await self.terminate(shell_id)
-        self._shells.pop(shell.shell_id, None)
+        if release:
+            self.release(shell.shell_id)
         return shell
 
     async def _drain_stream(
