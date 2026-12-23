@@ -130,12 +130,17 @@ MESSAGE_FILTER = BubMessageFilter()
 
 _MSG_TYPE_TO_MEDIA_TYPE: dict[str, MediaType] = {
     "photo": "image",
-    "sticker": "image",
     "audio": "audio",
     "voice": "audio",
     "video": "video",
     "video_note": "video",
     "document": "document",
+}
+
+# Animated stickers are gzipped Lottie files, which are neither an image nor a video.
+_STICKER_MIME_TO_MEDIA_TYPE: dict[str, MediaType] = {
+    "image/webp": "image",
+    "video/webm": "video",
 }
 
 
@@ -148,8 +153,11 @@ def _extract_media_items(metadata: dict[str, Any]) -> list[MediaItem]:
     if not data_fetcher or not callable(data_fetcher):
         return []
     msg_type = metadata.get("type", "")
-    media_type = _MSG_TYPE_TO_MEDIA_TYPE.get(msg_type, "document")
     mime_type = media_dict.get("mime_type", "")
+    if msg_type == "sticker":
+        media_type = _STICKER_MIME_TO_MEDIA_TYPE.get(mime_type, "document")
+    else:
+        media_type = _MSG_TYPE_TO_MEDIA_TYPE.get(msg_type, "document")
     return [
         MediaItem(type=media_type, data_fetcher=data_fetcher, mime_type=mime_type, filename=media_dict.get("file_name"))
     ]
@@ -426,7 +434,12 @@ class TelegramMessageParser:
             return "[Sticker]", None
         emoji = sticker.emoji or ""
         set_name = sticker.set_name or ""
-        mime_type = "image/webp" if not sticker.is_animated else "video/webm"
+        if sticker.is_animated:
+            mime_type = "application/x-tgsticker"
+        elif sticker.is_video:
+            mime_type = "video/webm"
+        else:
+            mime_type = "image/webp"
         metadata = exclude_none({
             "file_id": sticker.file_id,
             "width": sticker.width,
