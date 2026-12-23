@@ -360,6 +360,8 @@ async def fs_edit(path: str, old: str, new: str, start: int = 0, *, context: Too
     """Edit a text file by replacing old text with new text. You can specify the line number to start searching for the old text."""
     if start < 0:
         raise ValueError("start must be non-negative")
+    if not old:
+        raise ValueError("old must not be empty")
     environment = environment_from_state(context.state)
     resolved_path = environment.resolve_path(path)
     text = await environment.read_text(resolved_path)
