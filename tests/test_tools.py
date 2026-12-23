@@ -1,17 +1,23 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 import pytest
 from loguru import logger
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, ValidationError
 
 from bub.core.events import EventBus, ToolCallFinished, ToolCallStarted
 from bub.core.store import AsyncTapeStoreAdapter, InMemoryTapeStore
 from bub.core.tape import Tape, TapeContext
 from bub.core.tools import Tool, ToolContext, ToolExecutor, collect_tools, model_tools, tool
 from bub.errors import BubError
+
+if TYPE_CHECKING:
+    from bub.core.tools import ToolContext as TypeCheckingOnlyContext
+
+Mode = Literal["fast", "slow"]
 
 
 class EchoInput(BaseModel):
@@ -75,6 +81,51 @@ async def test_tool_decorator_preserves_metadata() -> None:
     assert sync_tool.description == "Sync test tool"
     assert sync_tool.exposure == "auto"
     assert await sync_tool.run(value="hello") == "HELLO"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("decorator", [lambda func: func, logger.catch], ids=["plain", "decorated"])
+async def test_tool_resolves_postponed_annotations_in_its_own_module(decorator: Any) -> None:
+    @tool(name="tests.postponed")
+    @decorator
+    def postponed(
+        mode: Mode, path: Path, payload: EchoInput, limit: Annotated[int, Field(description="Max")] = 5
+    ) -> Any:
+        return mode, path, payload, limit
+
+    properties = postponed.parameters["properties"]
+    assert properties["mode"] == {"enum": ["fast", "slow"], "type": "string"}
+    assert properties["path"] == {"format": "path", "type": "string"}
+    assert properties["payload"]["properties"] == {"value": {"title": "Value", "type": "string"}}
+    assert properties["limit"] == {"type": "integer", "description": "Max", "default": 5}
+    result = await postponed.run(mode="fast", path="a.txt", payload={"value": "hello"}, limit="3")
+    assert result == ("fast", Path("a.txt"), EchoInput(value="hello"), 3)
+
+
+@pytest.mark.asyncio
+async def test_context_tool_resolves_postponed_annotations_without_the_context_type(tmp_path) -> None:
+    @tool(name="tests.postponed_context", context=True)
+    def postponed(mode: Mode, payload: EchoInput, *, context: TypeCheckingOnlyContext) -> Any:
+        return mode, payload, context
+
+    context = _context(tmp_path)
+    assert postponed.parameters["properties"]["mode"] == {"enum": ["fast", "slow"], "type": "string"}
+    assert "context" not in postponed.parameters["properties"]
+    result = await postponed.run(mode="slow", payload={"value": "hello"}, context=context)
+    assert result == ("slow", EchoInput(value="hello"), context)
+    with pytest.raises(ValidationError):
+        await postponed.run(mode="other", payload={"value": "hello"}, context=context)
+
+
+def test_tool_names_the_annotation_that_cannot_be_resolved() -> None:
+    class LocalInput(BaseModel):
+        value: str
+
+    def postponed(payload: LocalInput) -> str:
+        return payload.value
+
+    with pytest.raises(ValueError, match="Failed to build JSON schema for type: 'LocalInput'"):
+        Tool.from_callable(postponed)
 
 
 @pytest.mark.asyncio

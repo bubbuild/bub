@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any, Literal, get_args, get_type_hints, overload
 
 import republic
@@ -111,13 +112,10 @@ def _schema_from_annotation(annotation: Any) -> dict[str, Any]:
         raise ValueError(f"Failed to build JSON schema for type: {annotation!r}") from exc
 
 
-def _schema_from_signature(signature: inspect.Signature, *, ignore_params: set[str] | None = None) -> dict[str, Any]:
-    ignore = ignore_params or set()
+def _schema_from_signature(signature: inspect.Signature) -> dict[str, Any]:
     properties: dict[str, Any] = {}
     required: list[str] = []
     for param in signature.parameters.values():
-        if param.name in ignore:
-            continue
         if param.kind in (param.VAR_POSITIONAL, param.VAR_KEYWORD):
             continue
         property_schema = _schema_from_annotation(param.annotation)
@@ -159,6 +157,26 @@ def _signature_without_context(signature: inspect.Signature) -> inspect.Signatur
     return signature.replace(parameters=parameters)
 
 
+def _annotations(signature: inspect.Signature) -> dict[str, Any]:
+    return {
+        name: param.annotation for name, param in signature.parameters.items() if param.annotation is not param.empty
+    }
+
+
+def _resolve_annotations(func: Callable[..., Any], signature: inspect.Signature) -> inspect.Signature:
+    """Evaluate the string annotations of ``from __future__ import annotations`` in the module defining ``func``."""
+    annotated = SimpleNamespace(__annotations__=_annotations(signature))
+    try:
+        hints = get_type_hints(annotated, getattr(inspect.unwrap(func), "__globals__", None), include_extras=True)
+    except Exception:
+        # Building the schema reports the type that cannot be resolved.
+        return signature
+    parameters = [
+        param.replace(annotation=hints.get(name, param.empty)) for name, param in signature.parameters.items()
+    ]
+    return signature.replace(parameters=parameters)
+
+
 def _validate_without_context(func: Callable[..., Any], signature: inspect.Signature) -> Callable[..., Any]:
     def validate_target(*args: Any, **kwargs: Any) -> tuple[tuple[Any, ...], dict[str, Any]]:
         return args, kwargs
@@ -167,12 +185,8 @@ def _validate_without_context(func: Callable[..., Any], signature: inspect.Signa
     validate_target.__qualname__ = getattr(func, "__qualname__", validate_target.__name__)
     # Only arguments are validated; dropping the return annotation also avoids resolving
     # forward references to types that live in the tool's module, not this one.
-    validate_target.__annotations__ = dict(getattr(func, "__annotations__", {}))
-    validate_target.__annotations__.pop("context", None)
-    validate_target.__annotations__.pop("return", None)
-    vars(validate_target)["__signature__"] = _signature_without_context(signature).replace(
-        return_annotation=inspect.Signature.empty
-    )
+    validate_target.__annotations__ = _annotations(signature)
+    vars(validate_target)["__signature__"] = signature.replace(return_annotation=inspect.Signature.empty)
     return validate_call(validate_target)
 
 
@@ -252,9 +266,12 @@ class Tool:
         signature = inspect.signature(func)
         if context and "context" not in signature.parameters:
             raise TypeError("Tool context is enabled but the callable lacks a 'context' parameter.")
+        if context:
+            signature = _signature_without_context(signature)
+        signature = _resolve_annotations(func, signature)
         tool_name = name or _to_snake_case(_callable_name(func))
         tool_description = description if description is not None else (inspect.getdoc(func) or "")
-        parameters = _schema_from_signature(signature, ignore_params={"context"} if context else None)
+        parameters = _schema_from_signature(signature)
         if context:
             validate_args = _validate_without_context(func, signature)
 
