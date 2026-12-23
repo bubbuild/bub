@@ -1844,7 +1844,20 @@ def test_bub_message_filter_accepts_group_mention() -> None:
 
 
 @pytest.mark.asyncio
-async def test_telegram_channel_send_extracts_json_message_and_skips_blank(load_config) -> None:
+@pytest.mark.parametrize(
+    "content,expected",
+    [
+        ('{"message":"hello","id":1}', "hello"),
+        ('{"message":["hello"],"id":1}', '["hello"]'),
+        ('{"count":3}', '{"count":3}'),
+        ('["one","two"]', '["one","two"]'),
+        ("42", "42"),
+        ("plain text", "plain text"),
+        ('{"message":" "}', None),
+        ("   ", None),
+    ],
+)
+async def test_telegram_channel_send_command_output(load_config, content: str, expected: str | None) -> None:
     _load_channel_config(load_config, telegram_value="test-token")
     channel = TelegramChannel(lambda message: None)
     sent: list[tuple[str, str]] = []
@@ -1854,10 +1867,9 @@ async def test_telegram_channel_send_extracts_json_message_and_skips_blank(load_
 
     channel._app = SimpleNamespace(bot=SimpleNamespace(send_message=send_message))
 
-    await channel.send(_message('{"message":"hello"}', chat_id="42"))
-    await channel.send(_message("   ", chat_id="42"))
+    await channel.send(_message(content, chat_id="42"))
 
-    assert sent == [("42", "hello")]
+    assert sent == ([] if expected is None else [("42", expected)])
 
 
 @pytest.mark.asyncio
