@@ -167,7 +167,9 @@ def _entry_matches_query(entry: TapeEntry, query: str) -> bool:
         sort_keys=True,
         default=str,
     ).casefold()
-    return needle in haystack
+    # Quotes, backslashes and newlines in the text are escaped in the JSON.
+    escaped = json.dumps(query, ensure_ascii=False)[1:-1].casefold()
+    return needle in haystack or escaped in haystack
 
 
 class InMemoryQueryMixin:

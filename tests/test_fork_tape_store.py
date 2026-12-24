@@ -24,6 +24,20 @@ async def test_fork_tape_text_search_filters_both_parent_and_fork_entries() -> N
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("query", ['"ship it"', "C:\\Users\\me", "one\ntwo"])
+async def test_fork_tape_text_search_matches_text_that_json_escapes(query: str) -> None:
+    tape = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), TapeContext()).scoped("test-tape")
+
+    async with tape.fork_tape(merge_back=False) as forked:
+        await forked.store.append(forked.name, TapeEntry.message({"content": f"before {query} after"}))
+        await forked.store.append(forked.name, TapeEntry.message({"content": "unrelated"}))
+
+        found = await forked.search(forked.query().query(query))
+
+    assert [entry.payload["content"] for entry in found] == [f"before {query} after"]
+
+
+@pytest.mark.asyncio
 async def test_fork_without_write_through_never_writes_to_parent() -> None:
     parent = InMemoryTapeStore()
     store = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape")
