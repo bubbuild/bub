@@ -49,6 +49,14 @@ def test_skill_metadata_body_strips_frontmatter(tmp_path: Path) -> None:
     assert metadata.body() == "Line 1\nLine 2"
 
 
+def test_skill_metadata_body_keeps_double_dollars(tmp_path: Path) -> None:
+    body = "echo $$ > $SKILL_DIR/pid\nDO $$ BEGIN END $$;\necho $HOME"
+    skill_file = _write_skill(tmp_path, "demo-skill", body=body)
+    metadata = SkillMetadata(name="demo-skill", description="Demo", location=skill_file, source="project")
+
+    assert metadata.body() == body.replace("$SKILL_DIR", str(skill_file.parent))
+
+
 def test_skill_metadata_body_renders_config_templates(tmp_path: Path, load_config) -> None:
     assert TelegramSettings.__name__ == "TelegramSettings"
     skill_file = _write_skill(

@@ -41,7 +41,8 @@ class SkillMetadata:
             return ""
         raw_content = front_matter_pattern.sub("", template_content, count=1).strip()
         content = _render_config_templates(raw_content)
-        return string.Template(content).safe_substitute({
+        # Template turns "$$" into "$", which breaks shell and SQL snippets in the body.
+        return string.Template(content.replace("$$", "$$$$")).safe_substitute({
             "SKILL_DIR": str(self.location.parent),
             "PYTHON": sys.executable,
         })
