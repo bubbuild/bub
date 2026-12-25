@@ -294,9 +294,13 @@ class BuiltinImpl:
 
     @hookimpl
     def provide_tools(self) -> list[Tool]:
-        from bub.builtin import codemode, spill, tools
+        from bub.builtin import claude_mem, codemode, spill, tools
+        from bub.configure import ensure_config
 
-        return [*tools.TOOLS, *codemode.TOOLS, spill.spill_read]
+        provided: list[Tool] = [*tools.TOOLS, *codemode.TOOLS, spill.spill_read]
+        if ensure_config(claude_mem.ClaudeMemSettings).enabled:
+            provided.extend(claude_mem.TOOLS)
+        return provided
 
     @hookimpl
     def provide_steering_inbox(self) -> SteeringInbox:
