@@ -200,6 +200,54 @@ async def test_run_waits_for_its_subagents_before_ending(
 
 
 @pytest.mark.asyncio
+async def test_parent_keeps_waiting_when_another_thread_reads_the_first_result(
+    runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider_transport.reply_chat(calls=[call("subagent", name, {"prompt": name}) for name in ("first", "second")])
+    for text in ("parent draft", "first result", "second result", "parent final"):
+        provider_transport.reply_chat(text)
+    release = {name: asyncio.Event() for name in ("first", "second")}
+    started: dict[str, SubagentStarted] = {}
+    waiting = asyncio.Event()
+    wait = subagent_manager.wait
+
+    @runtime.events.on(SubagentStarted)
+    async def hold_child(event: SubagentStarted) -> None:
+        started[event.task.description] = event
+        await release[event.task.description].wait()
+
+    async def observe_wait(*args: Any, **kwargs: Any) -> None:
+        if kwargs.get("any_task"):
+            waiting.set()
+        await wait(*args, **kwargs)
+
+    monkeypatch.setattr(subagent_manager, "wait", observe_wait)
+    parent = asyncio.create_task(run_parent(runtime, "delegate both"))
+    try:
+        async with asyncio.timeout(5):
+            await waiting.wait()
+            first, second = started["first"].task, started["second"].task
+            other = parent_context(runtime, _runtime_thread_id="thread-2")
+            release["first"].set()
+            [result] = await subagent_wait.run(task_ids=[first.task_id], context=other)
+            release["second"].set()
+            await parent
+    finally:
+        for gate in release.values():
+            gate.set()
+        await asyncio.gather(parent, *(event.task._runner for event in started.values()))
+
+    assert result["output"] == "first result"
+    [request] = requests_ending_with(provider_transport, "<subagent-notification")
+    notification = str(request["messages"][-1]["content"])
+    assert second.task_id in notification
+    assert first.task_id not in notification
+    messages = await runtime.tape(session_tape_name("parent", runtime.framework.workspace)).read_messages()
+    assert sum("second result" in json.dumps(message.to_dict()) for message in messages) == 1
+    assert await drain_notifications(runtime) == []
+
+
+@pytest.mark.asyncio
 async def test_settling_subagent_notifies_the_waiting_parent_once(
     runtime: BubAgent, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
 ) -> None:
