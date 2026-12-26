@@ -12,7 +12,6 @@ from bub import config
 from bub.application import Outcome, WorkChanged
 from bub.channels.admission import AdmitDecision, SessionTurnController, TurnSnapshot
 from bub.channels.base import Channel, Interface, Lifecycle
-from bub.channels.contracts import MessageHandler
 from bub.channels.handler import BufferedMessageHandler
 from bub.channels.message import ChannelMessage
 from bub.configure import Settings, ensure_config
@@ -108,12 +107,12 @@ class ChannelManager:
             self._enabled_channels = list(enabled_channels)
         else:
             self._enabled_channels = self._settings.enabled_channels.split(",")
-        self._messages = asyncio.Queue[ChannelMessage]()
+        self._messages = asyncio.Queue[tuple[ChannelMessage, asyncio.Event | None]]()
         self._admitting = False
         self._work_publication: asyncio.Task[WorkChanged] | None = None
         self._started_channels: list[Channel] | None = None
         self._session_controllers: dict[str, SessionTurnController] = {}
-        self._session_handlers: dict[str, MessageHandler] = {}
+        self._session_handlers: dict[str, BufferedMessageHandler] = {}
 
     async def on_receive(self, message: ChannelMessage) -> None:
         channel = message.channel
@@ -121,22 +120,21 @@ class ChannelManager:
         if channel not in self._channels:
             logger.warning(f"Received message from unknown channel '{channel}', ignoring.")
             return
+        if not self._channels[channel].needs_debounce:
+            await self._enqueue(message)
+            return
         if session_id not in self._session_handlers:
-            handler: MessageHandler
-            if self._channels[channel].needs_debounce:
-                handler = BufferedMessageHandler(
-                    self._enqueue,
-                    active_time_window=self._settings.active_time_window,
-                    max_wait_seconds=self._settings.max_wait_seconds,
-                    debounce_seconds=self._settings.debounce_seconds,
-                )
-            else:
-                handler = self._enqueue
-            self._session_handlers[session_id] = handler
+            self._session_handlers[session_id] = BufferedMessageHandler(
+                self._enqueue,
+                on_batch=self._enqueue,
+                active_time_window=self._settings.active_time_window,
+                max_wait_seconds=self._settings.max_wait_seconds,
+                debounce_seconds=self._settings.debounce_seconds,
+            )
         await self._session_handlers[session_id](message)
 
-    async def _enqueue(self, message: ChannelMessage) -> None:
-        await self._messages.put(message)
+    async def _enqueue(self, message: ChannelMessage, discarded: asyncio.Event | None = None) -> None:
+        await self._messages.put((message, discarded))
         self._admitting = True
         self._notify_work()
 
@@ -191,7 +189,14 @@ class ChannelManager:
 
         return channel.stream_events(message, stream)
 
+    def _discard_buffered_messages(self, session_id: str | None = None) -> None:
+        for raw_id, handler in self._session_handlers.items():
+            if session_id is None or (handler.resolved_session_id or raw_id) == session_id:
+                handler.discard_pending()
+
     async def quit(self, session_id: str) -> None:
+        # A command can overtake the first debounced message, before a controller exists.
+        self._discard_buffered_messages(session_id)
         controller = self._session_controllers.get(session_id)
         if controller is None:
             logger.info(f"channel.manager quit session_id={session_id}, cancelled 0 tasks")
@@ -275,7 +280,9 @@ class ChannelManager:
             self._drop_empty_controller(session_id)
         self._notify_work(outcome)
 
-    async def _admit_message(self, message: ChannelMessage) -> bool:
+    async def _admit_message(self, message: ChannelMessage, discarded: asyncio.Event | None = None) -> bool:
+        if discarded is not None and discarded.is_set():
+            return False
         try:
             session_id = await self._resolve_message_session(message)
         except Exception as exc:
@@ -293,7 +300,11 @@ class ChannelManager:
         except Exception as exc:
             logger.exception("channel.manager admission hook failed")
             await self.framework._hook_runtime.notify_error(stage="admit_message", error=exc, message=message)
-            return True
+            decision = None
+        # A concurrent quit can also finish while an admission hook is awaiting.
+        if discarded is not None and discarded.is_set():
+            self._drop_empty_controller(session_id)
+            return False
         if decision is None:
             self._drop_empty_controller(session_id)
             return True
@@ -367,6 +378,10 @@ class ChannelManager:
 
     async def _resolve_message_session(self, message: ChannelMessage) -> str:
         session_id = await self.framework.resolve_session(message)
+        # Debounce buffers are keyed by the channel ID, but quit uses the resolved ID.
+        handler = self._session_handlers.get(message.session_id)
+        if handler is not None:
+            handler.resolved_session_id = session_id
         message.session_id = session_id
         return session_id
 
@@ -431,8 +446,8 @@ class ChannelManager:
                 logger.info("channel.manager started listening")
                 try:
                     while True:
-                        message = await wait_until_stopped(self._messages.get(), stop_event)
-                        if await self._admit_message(message):
+                        message, discarded = await wait_until_stopped(self._messages.get(), stop_event)
+                        if await self._admit_message(message, discarded):
                             self._schedule_message(message)
                         self._admitting = not self._messages.empty()
                         self._notify_work()
@@ -454,6 +469,7 @@ class ChannelManager:
                 logger.info("channel.manager stopped")
 
     async def shutdown(self) -> None:
+        self._discard_buffered_messages()
         count = 0
         for controller in list(self._session_controllers.values()):
             controller.clear_pending()
