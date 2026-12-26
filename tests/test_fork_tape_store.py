@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 
 import pytest
 
@@ -300,50 +301,82 @@ async def test_fork_reads_between_anchors_that_it_added_itself() -> None:
         assert _names(await fork.search(fork.query().between_anchors("first", "second"))) == ["handoff", "inside"]
 
 
-class _GatedStore(AsyncTapeStoreAdapter):
-    """Parent store whose first append or reset pauses on an event."""
+class _GatedSyncStore(InMemoryTapeStore):
+    """Sync TapeStore whose first append or reset blocks its worker thread on an event."""
 
-    def __init__(self, store: InMemoryTapeStore, *, gate_reset: bool = False, fail_first: bool = False) -> None:
-        super().__init__(store)
-        self.started = asyncio.Event()
-        self.release = asyncio.Event()
+    def __init__(self, *, gate_reset: bool = False, fail_first: bool = False) -> None:
+        super().__init__()
+        self.started = threading.Event()
+        self.release = threading.Event()
         self.gate_reset = gate_reset
         self.fail_first = fail_first
         self.reset_calls = 0
         self._gated = False
 
-    async def append(self, tape: str, entry: TapeEntry) -> None:
+    def append(self, tape: str, entry: TapeEntry) -> None:
         if not self.gate_reset and not self._gated:
             self._gated = True
             self.started.set()
-            await self.release.wait()
+            assert self.release.wait(timeout=5)
             if self.fail_first:
                 raise OSError("disk full")
-        await super().append(tape, entry)
+        super().append(tape, entry)
 
-    async def reset(self, tape: str) -> None:
+    def reset(self, tape: str) -> None:
         self.reset_calls += 1
         if self.gate_reset and not self._gated:
             self._gated = True
             self.started.set()
-            await self.release.wait()
-        await super().reset(tape)
+            assert self.release.wait(timeout=5)
+        super().reset(tape)
+
+
+class _NativeAsyncStore:
+    """Native AsyncTapeStore whose first append awaits an asyncio.Event and can be cancelled."""
+
+    def __init__(self) -> None:
+        self._backing = InMemoryTapeStore()
+        self.started = asyncio.Event()
+        self.cancelled = False
+        self._gated = False
+
+    async def list_tapes(self) -> list[str]:
+        return self._backing.list_tapes()
+
+    async def reset(self, tape: str) -> None:
+        self._backing.reset(tape)
+
+    async def fetch_all(self, query: TapeQuery) -> list[TapeEntry]:
+        return list(self._backing.fetch_all(query))
+
+    async def append(self, tape: str, entry: TapeEntry) -> None:
+        if not self._gated:
+            self._gated = True
+            self.started.set()
+            try:
+                await asyncio.Future()
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+        self._backing.append(tape, entry)
+
+    def read(self, tape: str) -> list[TapeEntry] | None:
+        return self._backing.read(tape)
 
 
 @pytest.mark.asyncio
 async def test_cancelled_write_through_propagates_immediately_and_preserves_order() -> None:
-    parent = InMemoryTapeStore()
-    gated = _GatedStore(parent)
-    fork = ForkTapeStore(gated, "test-tape", write_through=True)
+    parent = _GatedSyncStore()
+    fork = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape", write_through=True)
 
     write = asyncio.create_task(fork.append("test-tape", TapeEntry.event(name="first")))
-    await gated.started.wait()
+    await asyncio.to_thread(parent.started.wait, 5)
     write.cancel()
     with pytest.raises(asyncio.CancelledError):
         await write
 
     assert not parent.read("test-tape")
-    gated.release.set()
+    parent.release.set()
 
     await fork.append("test-tape", TapeEntry.event(name="second"))
     await fork.flush()
@@ -352,36 +385,34 @@ async def test_cancelled_write_through_propagates_immediately_and_preserves_orde
 
 @pytest.mark.asyncio
 async def test_cancelled_write_through_retries_entry_when_detached_write_fails() -> None:
-    parent = InMemoryTapeStore()
-    gated = _GatedStore(parent, fail_first=True)
-    fork = ForkTapeStore(gated, "test-tape", write_through=True)
+    parent = _GatedSyncStore(fail_first=True)
+    fork = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape", write_through=True)
 
     write = asyncio.create_task(fork.append("test-tape", TapeEntry.event(name="first")))
-    await gated.started.wait()
+    await asyncio.to_thread(parent.started.wait, 5)
     write.cancel()
     with pytest.raises(asyncio.CancelledError):
         await write
 
-    gated.release.set()
+    parent.release.set()
     await fork.flush()
     assert _names(parent.read("test-tape")) == ["first"]
 
 
 @pytest.mark.asyncio
 async def test_reset_waits_for_cancelled_write_before_resetting_parent() -> None:
-    parent = InMemoryTapeStore()
-    gated = _GatedStore(parent)
-    fork = ForkTapeStore(gated, "test-tape", write_through=True)
+    parent = _GatedSyncStore()
+    fork = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape", write_through=True)
 
     write = asyncio.create_task(fork.append("test-tape", TapeEntry.event(name="stale")))
-    await gated.started.wait()
+    await asyncio.to_thread(parent.started.wait, 5)
     write.cancel()
     with pytest.raises(asyncio.CancelledError):
         await write
 
     reset_task = asyncio.create_task(fork.reset("test-tape"))
     await asyncio.sleep(0)
-    gated.release.set()
+    parent.release.set()
     await reset_task
     assert not parent.read("test-tape")
 
@@ -392,20 +423,58 @@ async def test_reset_waits_for_cancelled_write_before_resetting_parent() -> None
 
 @pytest.mark.asyncio
 async def test_cancelled_reset_is_not_replayed_after_parent_reset_succeeds() -> None:
-    parent = InMemoryTapeStore()
+    parent = _GatedSyncStore(gate_reset=True)
     parent.append("test-tape", TapeEntry.event(name="before"))
-    gated = _GatedStore(parent, gate_reset=True)
-    fork = ForkTapeStore(gated, "test-tape", write_through=True)
+    fork = ForkTapeStore(AsyncTapeStoreAdapter(parent), "test-tape", write_through=True)
 
     reset_task = asyncio.create_task(fork.reset("test-tape"))
-    await gated.started.wait()
+    await asyncio.to_thread(parent.started.wait, 5)
     reset_task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await reset_task
 
     assert _names(parent.read("test-tape")) == ["before"]
-    gated.release.set()
+    parent.release.set()
     await fork.append("test-tape", TapeEntry.event(name="after"))
     await fork.flush()
-    assert gated.reset_calls == 1
+    assert parent.reset_calls == 1
     assert _names(parent.read("test-tape")) == ["after"]
+
+
+@pytest.mark.asyncio
+async def test_cancelled_write_in_one_fork_is_not_duplicated_when_another_fork_writes_first() -> None:
+    parent = _GatedSyncStore()
+    adapter = AsyncTapeStoreAdapter(parent)
+    first = ForkTapeStore(adapter, "test-tape", write_through=True)
+    second = ForkTapeStore(adapter, "test-tape", write_through=True)
+
+    write = asyncio.create_task(first.append("test-tape", TapeEntry.event(name="first")))
+    await asyncio.to_thread(parent.started.wait, 5)
+    write.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+
+    parent.release.set()
+    await second.append("test-tape", TapeEntry.event(name="second"))
+    await first.flush()
+    await second.flush()
+    assert _names(parent.read("test-tape")) == ["first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_native_async_store_cancels_directly_and_retries_on_flush() -> None:
+    parent = _NativeAsyncStore()
+    fork = ForkTapeStore(parent, "test-tape", write_through=True)
+
+    write = asyncio.create_task(fork.append("test-tape", TapeEntry.event(name="first")))
+    await parent.started.wait()
+    write.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await write
+
+    assert parent.cancelled
+    assert not parent.read("test-tape")
+
+    await fork.append("test-tape", TapeEntry.event(name="second"))
+    await fork.flush()
+    assert _names(parent.read("test-tape")) == ["first", "second"]

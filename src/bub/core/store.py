@@ -7,12 +7,13 @@ import json
 import threading
 import uuid
 import weakref
-from collections.abc import Coroutine, Iterable, Sequence
+from collections import deque
+from collections.abc import Callable, Coroutine, Iterable, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime, time
 from datetime import date as date_type
 from pathlib import Path
-from typing import Any, NoReturn, Protocol, Self, overload
+from typing import Any, Literal, NoReturn, Protocol, Self, overload
 
 from loguru import logger
 from typing_extensions import TypeIs
@@ -249,23 +250,118 @@ class InMemoryTapeStore(InMemoryQueryMixin):
         self._tapes.setdefault(tape, []).append(stored)
 
 
+@dataclass(slots=True)
+class _DetachedOp:
+    """A thread-backed write or reset left running after its caller was cancelled."""
+
+    task: asyncio.Task[None]
+    kind: Literal["append", "reset"]
+    entry: TapeEntry | None = None
+
+
 class AsyncTapeStoreAdapter:
-    """Adapt a sync TapeStore to AsyncTapeStore."""
+    """Adapt a sync TapeStore to AsyncTapeStore.
+
+    Thread-backed mutations cannot be interrupted once started, so cancellation
+    detaches the in-flight worker task via ``asyncio.shield`` and propagates
+    immediately. Subsequent operations on the same tape wait for the detached
+    task to settle and skip repeating an ``append`` or ``reset`` that already
+    succeeded.
+    """
 
     def __init__(self, store: TapeStore) -> None:
         self._store = store
+        self._locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._inflight: dict[str, _DetachedOp] = {}
+        self._unclaimed_appends: dict[str, deque[TapeEntry]] = {}
+        self._unclaimed_resets: set[str] = set()
+
+    @staticmethod
+    def _ignore_unretrieved_exception(task: asyncio.Task[None]) -> None:
+        if not task.cancelled():
+            task.exception()
+
+    def _tape_lock(self, tape: str) -> asyncio.Lock:
+        lock = self._locks.get(tape)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[tape] = lock
+        return lock
+
+    async def _settle_inflight(self, tape: str) -> None:
+        inflight = self._inflight.get(tape)
+        if inflight is None:
+            return
+        try:
+            await asyncio.shield(inflight.task)
+        except asyncio.CancelledError:
+            if inflight.task.cancelled():
+                self._inflight.pop(tape, None)
+            raise
+        except Exception:
+            self._inflight.pop(tape, None)
+            return
+        self._inflight.pop(tape, None)
+        if inflight.kind == "reset":
+            self._unclaimed_appends.pop(tape, None)
+            self._unclaimed_resets.add(tape)
+        elif inflight.entry is not None:
+            self._unclaimed_resets.discard(tape)
+            self._unclaimed_appends.setdefault(tape, deque(maxlen=64)).append(inflight.entry)
+
+    async def _run_detached(
+        self,
+        tape: str,
+        kind: Literal["append", "reset"],
+        func: Callable[..., None],
+        *args: Any,
+        entry: TapeEntry | None = None,
+    ) -> None:
+        task = asyncio.create_task(asyncio.to_thread(func, *args))
+        task.add_done_callback(self._ignore_unretrieved_exception)
+        self._inflight[tape] = _DetachedOp(task=task, kind=kind, entry=entry)
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.cancelled():
+                self._inflight.pop(tape, None)
+            raise
+        except Exception:
+            self._inflight.pop(tape, None)
+            raise
+        self._inflight.pop(tape, None)
 
     async def list_tapes(self) -> list[str]:
         return await asyncio.to_thread(self._store.list_tapes)
 
     async def reset(self, tape: str) -> None:
-        await asyncio.to_thread(self._store.reset, tape)
+        async with self._tape_lock(tape):
+            await self._settle_inflight(tape)
+            if tape in self._unclaimed_resets:
+                self._unclaimed_resets.discard(tape)
+                return
+            self._unclaimed_appends.pop(tape, None)
+            await self._run_detached(tape, "reset", self._store.reset, tape)
 
     async def fetch_all(self, query: TapeQuery) -> Iterable[TapeEntry]:
-        return await asyncio.to_thread(self._store.fetch_all, query)
+        async with self._tape_lock(query.tape):
+            await self._settle_inflight(query.tape)
+            return await asyncio.to_thread(self._store.fetch_all, query)
 
     async def append(self, tape: str, entry: TapeEntry) -> None:
-        await asyncio.to_thread(self._store.append, tape, entry)
+        async with self._tape_lock(tape):
+            await self._settle_inflight(tape)
+            if unclaimed := self._unclaimed_appends.get(tape):
+                try:
+                    unclaimed.remove(entry)
+                except ValueError:
+                    pass
+                else:
+                    if not unclaimed:
+                        self._unclaimed_appends.pop(tape, None)
+                    return
+            self._unclaimed_resets.discard(tape)
+            await self._run_detached(tape, "append", self._store.append, tape, entry, entry=entry.copy())
 
 
 class UnavailableTapeStore:
@@ -294,15 +390,6 @@ FORK_META_KEY = "fork_id"
 
 # Forks that write through and have not been flushed.
 _LIVE_FORKS: weakref.WeakSet[ForkTapeStore] = weakref.WeakSet()
-
-
-@dataclass(slots=True)
-class _PendingOp:
-    """An in-flight parent write or reset left running after a flush is cancelled."""
-
-    task: asyncio.Task[None]
-    flushed_to: int | None = None
-    is_reset: bool = False
 
 
 class ForkTapeStore:
@@ -344,7 +431,6 @@ class ForkTapeStore:
         self._reset_tapes: set[str] = set()
         self._pending_resets: set[str] = set()
         self._flushed: dict[str, int] = {}
-        self._pending_ops: dict[str, _PendingOp] = {}
         self._flush_failed: set[str] = set()
         self._flush_lock = asyncio.Lock()
         if write_through:
@@ -371,10 +457,6 @@ class ForkTapeStore:
             await self._parent.reset(tape)
             return
         async with self._flush_lock:
-            if pending := self._pending_ops.get(tape):
-                # Keep awaiting the prior op before resetting the parent, but drop its outcome.
-                pending.flushed_to = None
-                pending.is_reset = False
             self._store.reset(tape)
             self._reset_tapes.add(tape)
             self._pending_resets.add(tape)
@@ -493,55 +575,12 @@ class ForkTapeStore:
         if self._write_through:
             await self._write_through_flush(tape)
 
-    @staticmethod
-    def _ignore_unretrieved_exception(task: asyncio.Task[None]) -> None:
-        if not task.cancelled():
-            task.exception()
-
-    async def _await_pending(self, tape: str, op: _PendingOp, *, raise_on_error: bool) -> int:
-        try:
-            await asyncio.shield(op.task)
-        except asyncio.CancelledError:
-            if op.task.cancelled():
-                self._pending_ops.pop(tape, None)
-            raise
-        except Exception:
-            self._pending_ops.pop(tape, None)
-            if raise_on_error:
-                raise
-            return 0
-        self._pending_ops.pop(tape, None)
-        if op.is_reset:
-            self._pending_resets.discard(tape)
-            return 0
-        if op.flushed_to is not None:
-            previous = self._flushed.get(tape, 0)
-            self._flushed[tape] = op.flushed_to
-            return max(0, op.flushed_to - previous)
-        return 0
-
-    async def _start_op(
-        self,
-        tape: str,
-        coro: Coroutine[Any, Any, None],
-        *,
-        flushed_to: int | None = None,
-        is_reset: bool = False,
-    ) -> int:
-        task = asyncio.create_task(coro)
-        task.add_done_callback(self._ignore_unretrieved_exception)
-        op = _PendingOp(task=task, flushed_to=flushed_to, is_reset=is_reset)
-        self._pending_ops[tape] = op
-        return await self._await_pending(tape, op, raise_on_error=True)
-
     async def _flush_tape(self, tape: str) -> int:
         """Copy the tape's entries that the parent does not hold yet, and return how many."""
         async with self._flush_lock:
-            flushed = 0
-            if pending := self._pending_ops.get(tape):
-                flushed += await self._await_pending(tape, pending, raise_on_error=False)
             if tape in self._pending_resets:
-                await self._start_op(tape, self._parent.reset(tape), is_reset=True)
+                await self._parent.reset(tape)
+                self._pending_resets.discard(tape)
             start = self._flushed.get(tape, 0)
             entries = self._store.read(tape, start) or []
             for offset, entry in enumerate(entries, start=1):
@@ -549,12 +588,9 @@ class ForkTapeStore:
                 entry.meta[FORK_META_KEY] = self._fork_id
                 if self._copied_dates is not None:
                     self._copied_dates.setdefault(tape, set()).add(entry.date)
-                flushed += await self._start_op(
-                    tape,
-                    self._parent.append(tape, entry),
-                    flushed_to=start + offset,
-                )
-            return flushed
+                await self._parent.append(tape, entry)
+                self._flushed[tape] = start + offset
+            return len(entries)
 
     async def _write_through_flush(self, tape: str) -> None:
         try:
