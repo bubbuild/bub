@@ -301,8 +301,6 @@ class Agent:
             return _fixed_stream(await self.run_command(tape, line), ok=True, span=span, on_close=on_close)
         client = self._model_client(model)
         started = time.monotonic()
-        await self._emit(RunStarted, tape, model=client.spec, prompt=prompt, metadata=dict(metadata or {}))
-        state = await self._start_state(tape, client, prompt)
         tracker = _RunTracker(span)
 
         async def close() -> None:
@@ -320,12 +318,24 @@ class Agent:
                 if on_close is not None:
                     await on_close()
 
-        return AsyncStreamEvents(
-            self._run_steps(tape, client, dict(options or {}), prompt, state, tracker),
-            state=state,
-            on_close=close,
-            span=span,
-        )
+        try:
+            await self._emit(RunStarted, tape, model=client.spec, prompt=prompt, metadata=dict(metadata or {}))
+            state = await self._start_state(tape, client, prompt)
+            return AsyncStreamEvents(
+                self._run_steps(tape, client, dict(options or {}), prompt, state, tracker),
+                state=state,
+                on_close=close,
+                span=span,
+            )
+        except BaseException as exc:
+            # No stream exists to finish the run and release its tape.
+            if isinstance(exc, Exception):
+                tracker.status, tracker.error = "error", str(exc)
+            try:
+                await close()
+            except Exception as close_error:
+                exc.add_note(f"Run cleanup failed: {close_error!r}")
+            raise
 
     async def run_once(
         self,

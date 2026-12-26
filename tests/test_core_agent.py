@@ -351,6 +351,60 @@ async def test_run_finished_follows_a_run_closed_before_iteration(provider_servi
 
 
 @pytest.mark.asyncio
+async def test_failed_run_setup_records_the_error_before_merging_the_fork(provider_service: ProviderService) -> None:
+    failure = RuntimeError("prompt unavailable")
+
+    async def section(_context: PromptContext) -> str:
+        raise failure
+
+    finished: list[RunFinished] = []
+    async with provider_service.client() as client:
+        agent = Agent(model=_model(client), system_prompt=section)
+        agent.events.on(RunFinished, finished.append)
+        with pytest.raises(RuntimeError, match="prompt unavailable") as caught:
+            await agent.start("hello", tape="setup", fork_key="worker")
+
+    assert caught.value is failure
+    tape = agent.tape("setup")
+    events = [entry.payload for entry in await tape.store.fetch_all(tape.query().kinds("event"))]
+    assert [event["name"] for event in events] == ["handoff", "loop.start", "loop.finish"]
+    assert events[-1]["data"]["status"] == "error"
+    assert [(event.steps, event.error) for event in finished] == [(0, "prompt unavailable")]
+    assert provider_service.requests == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fail_on_finish", [False, True])
+async def test_cancelled_run_setup_finishes_without_taking_a_step(
+    provider_service: ProviderService, fail_on_finish: bool
+) -> None:
+    started = asyncio.Event()
+    finished: list[RunFinished] = []
+    async with provider_service.client() as client:
+        agent = Agent(model=_model(client))
+
+        @agent.events.on(RunFinished)
+        def on_finish(event: RunFinished) -> None:
+            finished.append(event)
+            if fail_on_finish:
+                raise RuntimeError("observer failed")
+
+        @agent.events.on(RunStarted)
+        async def wait_for_setup(_event: RunStarted) -> None:
+            started.set()
+            await asyncio.Event().wait()
+
+        task = asyncio.create_task(agent.start("hello", tape="cancelled"))
+        await asyncio.wait_for(started.wait(), timeout=2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    assert [(event.status, event.steps, event.error) for event in finished] == [("cancelled", 0, None)]
+    assert provider_service.requests == []
+
+
+@pytest.mark.asyncio
 async def test_commands_do_not_start_or_finish_a_run() -> None:
     seen: list[str] = []
     agent = Agent(tools=[Tool.from_callable(lambda: "tool ran", name="echo")], command_prefix=",")
