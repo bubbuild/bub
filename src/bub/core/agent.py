@@ -246,9 +246,9 @@ class Agent:
         turn state, carried by events and tools; ``metadata`` is attached to the
         ``RunStarted`` event. Each model step ends with a ``final`` event; the run ends
         when a step makes no tool calls and no messages are pending. A context-length
-        error triggers one automatic tape handoff and a retry of the prompt. An empty
-        prompt yields an error without opening the tape. The run is traced as an
-        ``invoke_agent`` span.
+        error triggers one automatic tape handoff and a retry of the prompt, with the
+        failed step's pending messages. An empty prompt yields an error without opening
+        the tape. The run is traced as an ``invoke_agent`` span.
         """
         span = Span(
             f"invoke_agent {self.name}",
@@ -343,8 +343,8 @@ class Agent:
         ``pending`` user messages are sent before it, ahead of those ``MessagesPending`` handlers add.
 
         ``state``, when given, supplies the run's system prompt and tools and receives the call's
-        usage; without it, they are prepared for this call. A tool call outside those tools is
-        resolved with a fresh :meth:`prepare_tools`, so tools loaded during the run are callable.
+        usage and pending messages; without it, they are prepared for this call. A tool call outside
+        those tools is resolved with a fresh :meth:`prepare_tools`, so tools loaded during the run are callable.
         """
         client = self._model_client(model)
         options = dict(options or {})
@@ -354,11 +354,12 @@ class Agent:
         turn_state = tape.context.state
         if (span := current_span()) and span.recording:
             span.set(**{"gen_ai.tool.definitions": [tool.to_schema() | {"type": "function"} for tool in tools]})
-        pending = [*pending, *(await self._emit(MessagesPending, tape, prompt=prompt)).messages]
+        state.pending = [*pending]
+        state.pending += (await self._emit(MessagesPending, tape, prompt=prompt)).messages
 
         run_id = generate_run_id()
         messages, new_messages = await self._build_messages(
-            tape, model=client.spec, run_id=run_id, system_prompt=system_prompt, prompt=prompt, pending=pending
+            tape, model=client.spec, run_id=run_id, system_prompt=system_prompt, prompt=prompt, pending=state.pending
         )
         request = LLMCallRequest(
             run_id=run_id,
@@ -629,7 +630,8 @@ class Agent:
                             state={"reason": "context_length_exceeded", "error": error_message},
                         )
                         await self._record_step(tape, step, start, "auto_handoff", error=error_message)
-                        next_prompt = prompt
+                        # Handlers hand over each message once, so the retry has to send the failed step's again.
+                        next_prompt, pending = prompt, state.pending
                         continue
                     await self._record_step(tape, step, start, "error", error=error_message)
                     raise

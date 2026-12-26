@@ -12,6 +12,7 @@ from bub.tracing import Span
 
 if TYPE_CHECKING:
     from bub.core.tools import Tool
+    from bub.prompt import UserContent
 
 
 @dataclass
@@ -22,6 +23,8 @@ class StreamState:
     """The system prompt rendered when the run starts, used by each of its model steps."""
     tools: list[Tool] = field(default_factory=list)
     """The model-facing tools prepared when the run starts, offered in each of its model steps."""
+    pending: list[list[UserContent]] = field(default_factory=list)
+    """The pending user messages sent by the latest model step, kept so that a retry can send them again."""
 
 
 @dataclass(frozen=True)
