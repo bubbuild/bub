@@ -16,6 +16,28 @@ MIN_FUZZY_SCORE = 80
 MAX_FUZZY_CANDIDATES = 128
 
 
+def _build_candidates(source_tokens: list[str], window_size: int) -> list[str]:
+    candidates: list[str] = []
+    seen: set[str] = set()
+
+    def _append(candidate: str) -> bool:
+        if candidate not in seen:
+            seen.add(candidate)
+            candidates.append(candidate)
+        return len(candidates) >= MAX_FUZZY_CANDIDATES
+
+    if window_size > 1:
+        max_window_start = len(source_tokens) - window_size + 1
+        for idx in range(max(0, max_window_start)):
+            if _append(" ".join(source_tokens[idx : idx + window_size])):
+                return candidates
+
+    for token in source_tokens:
+        if _append(token):
+            break
+    return candidates
+
+
 class FuzzyFileTapeStore(FileTapeStore):
     """:class:`~bub.core.store.FileTapeStore` whose text queries also match approximately."""
 
@@ -59,25 +81,12 @@ class FuzzyFileTapeStore(FileTapeStore):
         if not query_tokens:
             return False
         query_phrase = " ".join(query_tokens)
-        window_size = len(query_tokens)
 
         source_tokens = WORD_PATTERN.findall(payload_text)
         if not source_tokens:
             return False
 
-        candidates: list[str] = []
-        for token in source_tokens:
-            candidates.append(token)
-            if len(candidates) >= MAX_FUZZY_CANDIDATES:
-                break
-
-        if window_size > 1:
-            max_window_start = len(source_tokens) - window_size + 1
-            for idx in range(max(0, max_window_start)):
-                candidates.append(" ".join(source_tokens[idx : idx + window_size]))
-                if len(candidates) >= MAX_FUZZY_CANDIDATES:
-                    break
-
+        candidates = _build_candidates(source_tokens, len(query_tokens))
         best_match = process.extractOne(
             query_phrase,
             candidates,
