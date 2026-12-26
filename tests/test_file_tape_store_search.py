@@ -84,3 +84,21 @@ def test_unqueried_file_search_retains_chronological_order(tmp_path: Path) -> No
         store.append("session", TapeEntry.message({"content": content}))
 
     assert [entry.id for entry in TapeQuery("session", store).limit(2).all()] == [1, 2]
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        ["alpha"] * 130,
+        [f"token{i}" for i in range(90)],
+    ],
+)
+def test_fuzzy_search_multiword_query_matches_long_entry(tmp_path: Path, prefix: list[str]) -> None:
+    store = FuzzyFileTapeStore(tmp_path)
+    content = " ".join([*prefix, "deployment", "configuration"])
+    store.append("session", TapeEntry.message({"role": "user", "content": content}))
+
+    reopened = FuzzyFileTapeStore(tmp_path)
+    matches = list(TapeQuery("session", reopened).query("deploymnt configuraton").all())
+
+    assert [entry.payload["content"] for entry in matches] == [content]
