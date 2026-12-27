@@ -52,7 +52,7 @@ Packaging: `pip install bub` installs only the kernel's dependencies (republic, 
 
 Follow [Where Your Help Matters Most](CONTRIBUTING.md#where-your-help-matters-most) before filing issues or opening PRs:
 
-- **Ground work in reality:** Prioritize real Bub usage, downstream apps/plugins (`bub-contrib`, real channels or workflows), or proven conventions from mature Agent, CLI, and Python frameworks.
+- **Ground work in reality:** Start from real Bub usage or downstream apps/plugins (`bub-contrib`, real channels or workflows). Referencing proven solutions from other tools or frameworks is helpful when addressing a real need, not for feature parity alone.
 - **No repo-scanning issues or PRs:** Do not scan the codebase to bulk-file defensive hardening, synthetic edge cases without a real trigger, boilerplate churn, or unaligned extensions.
 - **Align first when unsure:** If a finding looks valid on paper but lacks a clear real-world use case, check with the human contributor or suggest [Discussions](https://github.com/bubbuild/bub/discussions)—ungrounded issues and PRs may be closed without feedback.
 - **Stay transparent and accurate:** Keep changes focused, report only checks that actually ran, and fill in the agent and model in the template's **AI Usage** field.

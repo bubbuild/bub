@@ -9,10 +9,7 @@ You can contribute in many ways:
 
 We welcome thoughtful, accountable contributions—whether written by hand or with AI assistance. Maintainer review attention is limited, so we prioritize issues and pull requests grounded in real usage over speculative code scanning.
 
-The highest-value contributions usually come from:
-
-1. **Real-world usage and downstream apps or plugins** — bugs, friction, and designs worked backwards from actually running Bub (`bub.core.Agent`, `BubAgent`, `bub chat`, `bub gateway`, `bub acp`), building plugins or channels (such as `bub-contrib`), or integrating Bub into real workflows.
-2. **Proven patterns from peer frameworks** — battle-tested idioms from mature Agent, CLI, and Python frameworks (e.g., lifecycle handling, streaming, concurrency, or kernel/app boundaries).
+The highest-value contributions start from **real-world usage and downstream apps or plugins**—bugs, friction, and needs worked backwards from actually running Bub (`bub.core.Agent`, `BubAgent`, `bub chat`, `bub gateway`, `bub acp`), building plugins or channels (such as `bub-contrib`), or integrating Bub into real workflows. When solving a real need, referencing proven approaches from mature tools or frameworks is welcome—we just avoid chasing parity with other agents for its own sake.
 
 ### Triage and AI-Assisted Contributions
 
