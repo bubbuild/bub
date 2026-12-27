@@ -1,0 +1,52 @@
+name: Bug Report
+description: Report a reproducible bug encountered in real Bub usage
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Thanks for reporting a bug from real usage. Reports without a clear
+        real-world use case (such as speculative issues from automated code
+        scanning) may be closed without feedback—see `CONTRIBUTING.md` or start
+        in Discussions if unsure.
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Briefly describe the bug and the workflow, channel, or plugin where you hit it.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Minimal commands, sanitized config (no secrets), or code to reproduce.
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. actual behavior
+      description: What you expected vs. what happened (include relevant logs or tracebacks).
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Bub version/commit, Python version, OS, Bub runtime model/provider, and relevant plugins.
+    validations:
+      required: true
+
+  - type: input
+    id: ai-usage
+    attributes:
+      label: AI usage
+      description: If an AI agent helped investigate or write this report, list the agent and model (or write "None").
+      placeholder: "e.g., Claude Code / Opus 4.5, Codex / gpt-5, Bub / deepseek — or None"
+    validations:
+      required: false
