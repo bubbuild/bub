@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: GitHub Discussions
+    url: https://github.com/bubbuild/bub/discussions
+    about: Ask questions, share real-world usage, or align on ideas before filing an issue or PR.

@@ -1,0 +1,35 @@
+name: Feature Request
+description: Propose a feature grounded in real Bub usage
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: >
+        Thanks for sharing an idea grounded in real usage. Speculative proposals
+        without a clear real-world use case may be closed without feedback—see
+        `CONTRIBUTING.md`, or start in Discussions for early exploration.
+
+  - type: textarea
+    id: use-case
+    attributes:
+      label: Real-world use case
+      description: Describe the workflow, channel, plugin, or integration where you hit this need, and why current APIs fall short.
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: How you envision this working, keeping scope focused.
+    validations:
+      required: true
+
+  - type: input
+    id: ai-usage
+    attributes:
+      label: AI usage
+      description: If an AI agent helped draft this proposal, list the agent and model (or write "None").
+      placeholder: "e.g., Claude Code / Opus 4.5, Codex / gpt-5, Bub / deepseek — or None"
+    validations:
+      required: false

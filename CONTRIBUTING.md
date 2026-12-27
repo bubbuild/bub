@@ -5,6 +5,21 @@ Every little bit helps, and credit will always be given.
 
 You can contribute in many ways:
 
+## Where Your Help Matters Most
+
+We welcome thoughtful, accountable contributions—whether written by hand or with AI assistance. Maintainer review attention is limited, so we prioritize issues and pull requests grounded in real usage over speculative code scanning.
+
+The highest-value contributions usually come from:
+
+1. **Real-world usage and downstream apps or plugins** — bugs, friction, and designs worked backwards from actually running Bub (`bub.core.Agent`, `BubAgent`, `bub chat`, `bub gateway`, `bub acp`), building plugins or channels (such as `bub-contrib`), or integrating Bub into real workflows.
+2. **Proven patterns from peer frameworks** — battle-tested idioms from mature Agent, CLI, and Python frameworks (e.g., lifecycle handling, streaming, concurrency, or kernel/app boundaries).
+
+### Triage and AI-Assisted Contributions
+
+AI coding tools are welcome as an aid, with a human contributor taking responsibility for accuracy, design fit, and follow-through. When AI materially assists with an issue or PR, please note the agent and model used in the template's **AI Usage** field (or write `None`).
+
+Please avoid using agents to scan the repository and bulk-file issues or PRs (such as defensive hardening, synthetic edge cases detached from real usage, boilerplate churn, or unaligned extensions). To protect review bandwidth, **issues and PRs that look valid in isolation but lack a clear real-world use case may be closed without feedback.** When unsure, please start in [GitHub Discussions](https://github.com/bubbuild/bub/discussions) first.
+
 # Types of Contributions
 
 ## Report Bugs
@@ -33,14 +48,12 @@ bub could always use more documentation, whether as part of the official docs, i
 
 ## Submit Feedback
 
-The best way to send feedback is to file an issue at https://github.com/bubbuild/bub/issues.
+For open-ended questions, usage stories, or early design ideas—especially if you are unsure whether something belongs in an issue or PR—start a thread in [GitHub Discussions](https://github.com/bubbuild/bub/discussions).
 
-If you are proposing a new feature:
+If you are proposing a concrete feature or enhancement:
 
-- Explain in detail how it would work.
-- Keep the scope as narrow as possible, to make it easier to implement.
-- Remember that this is a volunteer-driven project, and that contributions
-  are welcome :)
+- Explain the real workflow or downstream use case behind it.
+- Keep the scope focused so it is easy to review and maintain.
 
 # Get Started!
 
@@ -94,7 +107,7 @@ Now, validate that all unit tests are passing:
 make test
 ```
 
-9. If your change touches the website/docs experience, also build the Astro site:
+8. If your change touches the website/docs experience, also build the Astro site:
 
 ```bash
 make docs-test
@@ -106,7 +119,7 @@ If you need to inspect the production-style site locally, run:
 make docs-preview
 ```
 
-10. Before raising a pull request you should also run tox.
+9. Before raising a pull request you should also run tox.
    This will run the tests across different versions of Python:
 
 ```bash
@@ -116,7 +129,7 @@ tox
 This requires you to have multiple versions of python installed.
 This step is also triggered in the CI/CD pipeline, so you could also choose to skip this step locally.
 
-11. Commit your changes and push your branch to GitHub:
+10. Commit your changes and push your branch to GitHub:
 
 ```bash
 git add .
@@ -124,13 +137,9 @@ git commit -m "Your detailed description of your changes."
 git push origin name-of-your-bugfix-or-feature
 ```
 
-12. Submit a pull request through the GitHub website.
+11. Submit a pull request through the GitHub website.
 
 # Pull Request Guidelines
 
-Before you submit a pull request, check that it meets these guidelines:
-
-1. The pull request should include tests.
-
-2. If the pull request adds functionality, the docs should be updated.
-   Put your new functionality into a function with a docstring, and add the feature to the list in `README.md`.
+- Include tests for new or changed behavior.
+- Update the docs when behavior, CLI commands, or architecture changes.
