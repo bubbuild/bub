@@ -367,21 +367,23 @@ async def fs_edit(path: str, old: str, new: str, start: int = 0, *, context: Too
         raise ValueError("old must not be empty")
     environment = environment_from_state(context.state)
     resolved_path = environment.resolve_path(path)
-    text = await environment.read_text(resolved_path)
-    # fs.read shows lines joined with "\n", so match a CRLF file in that form and write CRLF back.
-    crlf = "\r\n" in text and text.count("\r\n") == text.count("\n")
-    if crlf:
-        text, old, new = (value.replace("\r\n", "\n") for value in (text, old, new))
-    else:
-        text = text.replace("\r\n", "\n").replace("\r", "\n")
-    lines = text.splitlines(keepends=True)
-    prefix, to_replace = "".join(lines[:start]), "".join(lines[start:])
-    if old not in to_replace:
-        raise ValueError(f"'{old}' not found in {resolved_path} from line {start}")
-    edited = prefix + to_replace.replace(old, new)
-    if crlf:
-        edited = edited.replace("\n", "\r\n")
-    await environment.write_text(resolved_path, edited)
+
+    def replace(text: str) -> str:
+        # fs.read shows lines joined with "\n", so match a CRLF file in that form and write CRLF back.
+        crlf = "\r\n" in text and text.count("\r\n") == text.count("\n")
+        if crlf:
+            text, needle, replacement = (value.replace("\r\n", "\n") for value in (text, old, new))
+        else:
+            text = text.replace("\r\n", "\n").replace("\r", "\n")
+            needle, replacement = old, new
+        lines = text.splitlines(keepends=True)
+        prefix, to_replace = "".join(lines[:start]), "".join(lines[start:])
+        if needle not in to_replace:
+            raise ValueError(f"'{needle}' not found in {resolved_path} from line {start}")
+        edited = prefix + to_replace.replace(needle, replacement)
+        return edited.replace("\n", "\r\n") if crlf else edited
+
+    await environment.update_text(resolved_path, replace)
     return f"edited: {resolved_path}"
 
 
