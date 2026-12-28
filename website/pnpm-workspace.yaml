@@ -17,6 +17,9 @@ overrides:
   # https://github.com/advisories/GHSA-2xp8-p559-r942
   css-select>css-what: ^8.1.0
   svgo>css-what: ^8.1.0
+  # https://github.com/advisories/GHSA-67qx-9g9r-35qr
+  # https://github.com/advisories/GHSA-qx47-vpjg-465w
+  svgo>css-select: ^7.0.0
 
 # Packages that are not listed here keep their install scripts disabled.
 allowBuilds:
