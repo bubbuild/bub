@@ -717,26 +717,45 @@ async def test_channel_manager_cleans_up_started_channels_when_startup_fails(
 
 
 @pytest.mark.asyncio
-async def test_channel_manager_adds_reply_prompt_once_it_has_run_a_turn() -> None:
+async def test_channel_manager_adds_reply_prompt_only_to_its_own_turns() -> None:
     framework = BubFramework()
-    system_prompts: list[str] = []
+    system_prompts: list[tuple[str, str]] = []
+    channel_started = asyncio.Event()
+    release_channel = asyncio.Event()
 
     class CapturePrompt:
         @hookimpl
         async def run_model(self, prompt, session_id, state) -> str:
-            system_prompts.append(framework.get_system_prompt(prompt=prompt, state=state))
+            if session_id == "channel":
+                system_prompts.append((session_id, framework.get_system_prompt(prompt=prompt, state=state)))
+                channel_started.set()
+                await release_channel.wait()
+            system_prompts.append((session_id, framework.get_system_prompt(prompt=prompt, state=state)))
             return ""
 
     framework.plugin_manager.register(CapturePrompt(), name="capture")
     manager = ChannelManager(framework, enabled_channels=[])
     ChannelManager(framework, enabled_channels=[])
-    message = ChannelMessage(session_id="s", channel="cli", chat_id="room", content="hi")
+    before = ChannelMessage(session_id="before", channel="cli", chat_id="room", content="hi")
+    channel_msg = ChannelMessage(session_id="channel", channel="cli", chat_id="room", content="hi")
+    during = ChannelMessage(session_id="during", channel="cli", chat_id="room", content="hi")
+    after = ChannelMessage(session_id="after", channel="cli", chat_id="room", content="hi")
 
-    await framework.process_inbound(message)
-    await manager._run_message(message)
-    await framework.process_inbound(message)
+    await framework.process_inbound(before)
+    channel_task = asyncio.create_task(manager._run_message(channel_msg))
+    await channel_started.wait()
+    await framework.process_inbound(during)
+    release_channel.set()
+    await channel_task
+    await framework.process_inbound(after)
 
-    assert system_prompts == ["", CHANNEL_SYSTEM_PROMPT, CHANNEL_SYSTEM_PROMPT]
+    assert system_prompts == [
+        ("before", ""),
+        ("channel", CHANNEL_SYSTEM_PROMPT),
+        ("during", ""),
+        ("channel", CHANNEL_SYSTEM_PROMPT),
+        ("after", ""),
+    ]
 
 
 @pytest.mark.asyncio
