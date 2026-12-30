@@ -781,6 +781,7 @@ class StreamState:
     usage: dict[str, Any] | None = None
     system_prompt: str | None = None
     tools: list[Tool] = field(default_factory=list)
+    pending: list[list[UserContent]] = field(default_factory=list)
 
 @dataclass(frozen=True)
 class StreamEvent:

@@ -6,6 +6,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import httpx2
 import pytest
 import republic
 
@@ -87,6 +88,55 @@ async def test_core_agent_pending_messages_continue_the_run_with_next_prompt(
         "continue",
         "ok",
     ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("overflows", [1, 2])
+@pytest.mark.parametrize("first_step_calls_a_tool", [True, False])
+async def test_auto_handoff_resends_the_pending_messages_of_the_failed_step(
+    provider_service: ProviderService,
+    monkeypatch: pytest.MonkeyPatch,
+    first_step_calls_a_tool: bool,
+    overflows: int,
+) -> None:
+    monkeypatch.setattr("bub.core.agent.MAX_AUTO_HANDOFF_RETRIES", overflows)
+    provider_service.reply(_tool_call("echo") if first_step_calls_a_tool else sse(chat_events("first")))
+    for _ in range(overflows):
+        provider_service.reply(httpx2.Response(400, json={"error": {"message": "maximum context length exceeded"}}))
+    provider_service.reply(_tool_call("echo"))
+    provider_service.reply(sse(chat_events("done")))
+    waiting: list[list[Any]] = []
+    async with provider_service.client() as client:
+        agent = Agent(model=_model(client), tools=[Tool(name="echo", handler=lambda: "echoed")])
+
+        @agent.events.on(MessagesPending)
+        def drain(event: MessagesPending) -> None:
+            event.messages.extend(waiting)
+            waiting.clear()
+
+        @agent.events.on(ChatFinished)
+        def arrive_during_first_step(event: ChatFinished) -> None:
+            if len(provider_service.requests) == 1:
+                waiting.append(["during first step"])
+
+        @agent.events.on(StepFinished)
+        def arrive_between_steps(event: StepFinished) -> None:
+            if event.step <= 2:
+                waiting.append([f"after step {event.step}"])
+
+        async with agent.run("deploy", tape="session") as stream:
+            events = [event async for event in stream]
+
+    assert [event.data.get("text") for event in events if event.kind == "final"][-1] == "done"
+    expected = ["during first step", "after step 1", "after step 2", "deploy"]
+    # The retry sends them all, and the step after it reads them back from the tape once.
+    for index in (-2, -1):
+        messages = provider_service.body(index)["messages"]
+        assert [message["content"] for message in messages if message["role"] == "user"] == expected
+    tape = agent.tape("session")
+    entries = await tape.store.fetch_all(tape.query().kinds("message"))
+    recorded = [entry.payload["content"] for entry in entries if entry.payload["role"] == "user"]
+    assert recorded == ["deploy", *expected]
 
 
 @pytest.mark.asyncio
