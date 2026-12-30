@@ -589,8 +589,13 @@ async def deliver_subagent_results(event: MessagesPending) -> None:
             event.messages.append([render_notification(task)])
 
     collect()
-    if event.step_ended and not event.messages and (turn_tasks := subagent_manager.unread(event.state)):
-        await subagent_manager.wait(turn_tasks, None, any_task=True, mark_delivered=False)
+    while event.step_ended and not event.messages:
+        # A concurrent wait or cancel can claim the result that woke us.
+        # Wait for the remaining children, skipping settled but reserved results.
+        pending = [task for task in subagent_manager.unread(event.state) if not task._done.is_set()]
+        if not pending:
+            break
+        await subagent_manager.wait(pending, None, any_task=True, mark_delivered=False)
         collect()
 
 
