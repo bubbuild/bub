@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import os
+import weakref
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict
 from pathlib import PurePath
@@ -19,6 +21,7 @@ from bub.builtin.subagents import SubAgentInput as SubAgentInput
 from bub.builtin.subagents import SubAgentResult as SubAgentResult
 from bub.builtin.subagents import run_subagent as run_subagent
 from bub.core.tools import Tool, ToolContext, content_result, tool
+from bub.environment import Environment, LocalEnvironment
 from bub.skills import discover_skills
 
 if TYPE_CHECKING:
@@ -358,6 +361,15 @@ async def fs_write(path: str, content: str, *, context: ToolContext) -> str:
     return f"wrote: {resolved_path}"
 
 
+_FS_EDIT_LOCKS: weakref.WeakValueDictionary[tuple[str | int, str], asyncio.Lock] = weakref.WeakValueDictionary()
+
+
+def _fs_edit_lock(environment: Environment, resolved_path: str) -> asyncio.Lock:
+    if isinstance(environment, LocalEnvironment):
+        return _FS_EDIT_LOCKS.setdefault(("local", os.path.normcase(os.path.realpath(resolved_path))), asyncio.Lock())
+    return _FS_EDIT_LOCKS.setdefault((id(environment), resolved_path), asyncio.Lock())
+
+
 @tool(context=True, name="fs.edit", exposure="direct")
 async def fs_edit(path: str, old: str, new: str, start: int = 0, *, context: ToolContext) -> str:
     """Edit a text file by replacing old text with new text. You can specify the line number to start searching for the old text."""
@@ -367,23 +379,22 @@ async def fs_edit(path: str, old: str, new: str, start: int = 0, *, context: Too
         raise ValueError("old must not be empty")
     environment = environment_from_state(context.state)
     resolved_path = environment.resolve_path(path)
-
-    def replace(text: str) -> str:
+    async with _fs_edit_lock(environment, resolved_path):
+        text = await environment.read_text(resolved_path)
         # fs.read shows lines joined with "\n", so match a CRLF file in that form and write CRLF back.
         crlf = "\r\n" in text and text.count("\r\n") == text.count("\n")
         if crlf:
-            text, needle, replacement = (value.replace("\r\n", "\n") for value in (text, old, new))
+            text, old, new = (value.replace("\r\n", "\n") for value in (text, old, new))
         else:
             text = text.replace("\r\n", "\n").replace("\r", "\n")
-            needle, replacement = old, new
         lines = text.splitlines(keepends=True)
         prefix, to_replace = "".join(lines[:start]), "".join(lines[start:])
-        if needle not in to_replace:
-            raise ValueError(f"'{needle}' not found in {resolved_path} from line {start}")
-        edited = prefix + to_replace.replace(needle, replacement)
-        return edited.replace("\n", "\r\n") if crlf else edited
-
-    await environment.update_text(resolved_path, replace)
+        if old not in to_replace:
+            raise ValueError(f"'{old}' not found in {resolved_path} from line {start}")
+        edited = prefix + to_replace.replace(old, new)
+        if crlf:
+            edited = edited.replace("\n", "\r\n")
+        await environment.write_text(resolved_path, edited)
     return f"edited: {resolved_path}"
 
 

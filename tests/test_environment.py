@@ -247,8 +247,14 @@ async def test_fs_write_publishes_only_complete_files_to_external_readers(tmp_pa
 
 @pytest.mark.skipif(os.name != "posix", reason="requires POSIX modes and symlinks")
 @pytest.mark.asyncio
-async def test_fs_edit_and_write_follow_symlinks_and_preserve_executable_mode(tmp_path: Path) -> None:
+async def test_fs_edit_and_write_follow_symlinks_and_preserve_modes(tmp_path: Path) -> None:
     context = _context(tmp_path, LocalEnvironment(tmp_path))
+    reference = tmp_path / "reference.txt"
+    reference.write_text("ref", encoding="utf-8")
+    created = tmp_path / "created.txt"
+    await builtin_tools.fs_write.run(path=created.name, content="fresh", context=context)
+    assert stat.S_IMODE(created.stat().st_mode) == stat.S_IMODE(reference.stat().st_mode)
+
     target = tmp_path / "script"
     target.write_text("one", encoding="utf-8")
     target.chmod(0o755)
@@ -264,6 +270,14 @@ async def test_fs_edit_and_write_follow_symlinks_and_preserve_executable_mode(tm
     assert link.is_symlink()
     assert target.read_text(encoding="utf-8") == "three"
     assert stat.S_IMODE(target.stat().st_mode) == 0o755
+
+    dangling = tmp_path / "dangling"
+    dangling_target = tmp_path / "later.txt"
+    dangling.symlink_to(dangling_target.name)
+    await builtin_tools.fs_write.run(path=str(dangling), content="created via link", context=context)
+    assert dangling.is_symlink()
+    assert dangling_target.read_text(encoding="utf-8") == "created via link"
+    assert list(tmp_path.glob(".*.tmp")) == []
 
 
 @pytest.mark.asyncio

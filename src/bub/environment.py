@@ -18,9 +18,7 @@ import shutil
 import signal
 import stat
 import sys
-import tempfile
-import threading
-import weakref
+import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -89,11 +87,6 @@ class Process(abc.ABC):
         return self.returncode is None
 
 
-_UPDATE_LOCKS: weakref.WeakKeyDictionary[Environment, weakref.WeakValueDictionary[str, asyncio.Lock]] = (
-    weakref.WeakKeyDictionary()
-)
-
-
 class Environment(abc.ABC):
     """An environment where tools run processes and access files.
 
@@ -136,20 +129,6 @@ class Environment(abc.ABC):
     @abc.abstractmethod
     async def write_text(self, path: str, content: str) -> None:
         """Write a UTF-8 text file, creating missing parent directories."""
-
-    async def update_text(self, path: str, transform: Callable[[str], str]) -> None:
-        """Read, transform and write a file, serializing updates to the same path in this environment."""
-        locks = _UPDATE_LOCKS.get(self)
-        if locks is None:
-            locks = weakref.WeakValueDictionary()
-            _UPDATE_LOCKS[self] = locks
-        lock = locks.get(path)
-        if lock is None:
-            lock = asyncio.Lock()
-            locks[path] = lock
-        async with lock:
-            text = await self.read_text(path)
-            await self.write_text(path, transform(text))
 
     def resolve_path(self, path: str) -> str:
         """Resolve ``path`` against ``workspace``; relative paths require a workspace."""
@@ -245,52 +224,6 @@ class LocalProcess(Process):
         return True
 
 
-_LOCAL_FILE_LOCKS: weakref.WeakValueDictionary[str, threading.Lock] = weakref.WeakValueDictionary()
-_LOCAL_FILE_LOCKS_GUARD = threading.Lock()
-
-
-def _local_file_lock(path: str) -> threading.Lock:
-    key = os.path.normcase(os.path.realpath(path))
-    with _LOCAL_FILE_LOCKS_GUARD:
-        lock = _LOCAL_FILE_LOCKS.get(key)
-        if lock is None:
-            lock = threading.Lock()
-            _LOCAL_FILE_LOCKS[key] = lock
-        return lock
-
-
-def _published_file_mode(target: Path) -> int:
-    try:
-        return stat.S_IMODE(target.stat().st_mode)
-    except OSError:
-        # Match a normal file creation rather than publishing mkstemp's 0o600.
-        with _LOCAL_FILE_LOCKS_GUARD:
-            mask = os.umask(0o077)
-            os.umask(mask)
-        return 0o666 & ~mask
-
-
-def _read_text(path: str) -> str:
-    # Keep line endings as they are on disk, so an edit can write them back unchanged.
-    with open(path, encoding="utf-8", newline="") as file:
-        return file.read()
-
-
-def _write_text(path: str, content: str) -> None:
-    raw = Path(path)
-    target = raw.resolve() if raw.is_symlink() else raw
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="") as file:
-            file.write(content)
-        with contextlib.suppress(OSError):
-            os.chmod(name, _published_file_mode(target))
-        os.replace(name, target)
-    finally:
-        Path(name).unlink(missing_ok=True)
-
-
 class LocalEnvironment(Environment):
     """Run processes and access files directly on the host."""
 
@@ -323,32 +256,31 @@ class LocalEnvironment(Environment):
 
     async def read_text(self, path: str) -> str:
         def read() -> str:
-            with _local_file_lock(path):
-                return _read_text(path)
+            # Keep line endings as they are on disk, so an edit can write them back unchanged.
+            with open(path, encoding="utf-8", newline="") as file:
+                return file.read()
 
         return await asyncio.to_thread(read)
 
     async def read_bytes(self, path: str) -> bytes:
-        def read() -> bytes:
-            with _local_file_lock(path):
-                return Path(path).read_bytes()
-
-        return await asyncio.to_thread(read)
+        return await asyncio.to_thread(Path(path).read_bytes)
 
     async def write_text(self, path: str, content: str) -> None:
         def write() -> None:
-            with _local_file_lock(path):
-                _write_text(path, content)
+            raw = Path(path)
+            target = raw.resolve() if raw.is_symlink() else raw
+            target.parent.mkdir(parents=True, exist_ok=True)
+            tmp = target.parent / f".{target.name}.{uuid.uuid4().hex}.tmp"
+            try:
+                with tmp.open("x", encoding="utf-8", newline="") as file:
+                    with contextlib.suppress(OSError):
+                        os.chmod(tmp, stat.S_IMODE(target.stat().st_mode))
+                    file.write(content)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
 
         await asyncio.to_thread(write)
-
-    async def update_text(self, path: str, transform: Callable[[str], str]) -> None:
-        def update() -> None:
-            with _local_file_lock(path):
-                text = _read_text(path)
-                _write_text(path, transform(text))
-
-        await asyncio.to_thread(update)
 
     async def run_code(
         self, code: str, *, tools: Sequence[str], call_tool: CallTool, write: Callable[[str], None]
