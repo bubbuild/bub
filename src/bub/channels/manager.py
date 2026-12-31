@@ -2,7 +2,8 @@ import asyncio
 import contextlib
 import contextvars
 import functools
-from collections.abc import AsyncIterable, Collection
+from collections.abc import AsyncIterable, Collection, Iterable
+from itertools import count
 
 from loguru import logger
 from pydantic import Field
@@ -105,6 +106,7 @@ class ChannelManager:
         else:
             self._enabled_channels = self._settings.enabled_channels.split(",")
         self._messages = asyncio.Queue[MessageBatch]()
+        self._batch_order = count()
         self._admitting = False
         self._work_publication: asyncio.Task[WorkChanged] | None = None
         self._started_channels: list[Channel] | None = None
@@ -126,9 +128,15 @@ class ChannelManager:
                 active_time_window=self._settings.active_time_window,
                 max_wait_seconds=self._settings.max_wait_seconds,
                 debounce_seconds=self._settings.debounce_seconds,
+                order=self._batch_order,
             )
         handler = self._session_handlers[session_id]
-        if self._channels[channel].needs_debounce:
+        if message.kind == "command":
+            resolved = self._resolved_sessions.get(session_id, session_id)
+            for sibling in self._handlers_for(resolved):
+                sibling.split()
+            handler.deliver(message)
+        elif self._channels[channel].needs_debounce:
             await handler(message)
         else:
             handler.deliver(message)
@@ -189,13 +197,17 @@ class ChannelManager:
 
         return channel.stream_events(message, stream)
 
+    def _handlers_for(self, session_id: str) -> Iterable[BufferedMessageHandler]:
+        for raw_id, handler in self._session_handlers.items():
+            if self._resolved_sessions.get(raw_id, raw_id) == session_id:
+                yield handler
+
     async def quit(self, session_id: str) -> None:
         current_task = _owning_task.get() or asyncio.current_task()
         # The invoking command may have awaited other cleanup while newer turns started.
         boundary = self._running.get(current_task) if current_task else None
-        for raw_id, handler in self._session_handlers.items():
-            if self._resolved_sessions.get(raw_id, raw_id) == session_id:
-                handler.clear(boundary)
+        for handler in self._handlers_for(session_id):
+            handler.clear(boundary)
         controller = self._session_controllers.get(session_id)
         if controller is None:
             return

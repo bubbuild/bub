@@ -651,7 +651,7 @@ async def test_channel_manager_on_receive_uses_buffer_for_debounced_channel(
 
     class StubBufferedMessageHandler:
         def __init__(
-            self, handler, *, active_time_window: float, max_wait_seconds: float, debounce_seconds: float
+            self, handler, *, active_time_window: float, max_wait_seconds: float, debounce_seconds: float, order
         ) -> None:
             self.handler = handler
             self.settings = (active_time_window, max_wait_seconds, debounce_seconds)
@@ -786,6 +786,45 @@ async def test_quit_preserves_messages_received_before_command_finishes(
     await asyncio.wait_for(manager.listen_and_run(), timeout=2)
 
     assert [message.content for message, _ in framework.process_calls] == [",quit", "new"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("debounce", [True, False])
+async def test_quit_preserves_later_messages_from_another_raw_id(load_config, debounce: bool) -> None:
+    load_config("debounce_seconds: 0")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=debounce)})
+    framework.resolved_sessions = {"telegram:a": "shared", "telegram:b": "shared"}
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    seen: list[str] = []
+
+    async def run(message: ChannelMessage, stream_output: bool = False):
+        if message.kind == "command":
+            await manager.quit(message.session_id)
+        else:
+            seen.append(message.content)
+        return SimpleNamespace(state={})
+
+    async def dispatch(batch: MessageBatch) -> None:
+        await manager._dispatch(batch)
+        await asyncio.gather(*(task for c in manager._session_controllers.values() for task in c.active_tasks))
+
+    framework.process_inbound = run
+    for raw_id in ("telegram:a", "telegram:b"):
+        await manager.on_receive(_message("warmup", session_id=raw_id, is_active=True))
+        await dispatch(await asyncio.wait_for(manager._messages.get(), timeout=1))
+
+    await manager.on_receive(_message("old", session_id="telegram:b", is_active=True))
+    old = None if debounce else manager._messages.get_nowait()
+    await manager.on_receive(_message(",quit", session_id="telegram:a", kind="command"))
+    await manager.on_receive(_message("new", session_id="telegram:b", is_active=True))
+    command = manager._messages.get_nowait()
+    if old is None:
+        old = await asyncio.wait_for(manager._messages.get(), timeout=1)
+    new = await asyncio.wait_for(manager._messages.get(), timeout=1)
+
+    for batch in (command, old, new):
+        await dispatch(batch)
+    assert seen == ["warmup", "warmup", "new"]
 
 
 @pytest.mark.asyncio
