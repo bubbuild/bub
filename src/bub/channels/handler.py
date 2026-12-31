@@ -1,18 +1,51 @@
+from __future__ import annotations
+
 import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
 
 from loguru import logger
 
-from bub.channels.contracts import MessageHandler
 from bub.channels.message import ChannelMessage
+
+
+@dataclass(eq=False, slots=True)
+class MessageBatch:
+    """A one-shot notification. Clearing a batch also invalidates an outstanding delivery."""
+
+    owner: BufferedMessageHandler
+    timer: asyncio.TimerHandle | None = None
+
+    @property
+    def live(self) -> bool:
+        return self in self.owner._ready
+
+    def release(self) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+        self.owner._ready.pop(self, None)
+
+    def take(self) -> ChannelMessage | None:
+        message = self.owner._ready.get(self)
+        if message is not None:
+            # Keep the position in receipt order until the turn finishes.
+            self.owner._ready[self] = None
+        return message
 
 
 class BufferedMessageHandler:
     """A message handler that buffers incoming messages and processes them in batch with debounce and active time window."""
 
     def __init__(
-        self, handler: MessageHandler, *, active_time_window: float, max_wait_seconds: float, debounce_seconds: float
+        self,
+        notify: Callable[[MessageBatch], None],
+        *,
+        active_time_window: float,
+        max_wait_seconds: float,
+        debounce_seconds: float,
     ) -> None:
-        self._handler = handler
+        self._notify = notify
+        self._ready: dict[MessageBatch, ChannelMessage | None] = {}
         self._pending_messages: list[ChannelMessage] = []
         self._last_active_time: float | None = None
         self._event = asyncio.Event()
@@ -40,33 +73,63 @@ class BufferedMessageHandler:
             task.add_done_callback(self._clear_processing)
             self._in_processing = task
 
-    def close(self) -> None:
-        """Discard buffered messages when the session ends."""
+    def _record(self, message: ChannelMessage) -> MessageBatch:
+        batch = MessageBatch(self)
+        self._ready[batch] = message
+        return batch
+
+    def _seal(self) -> MessageBatch | None:
+        if not self._pending_messages:
+            return None
+        batch = self._record(ChannelMessage.from_batch(self._pending_messages))
         self._pending_messages.clear()
+        return batch
+
+    def clear(self, before: MessageBatch | None = None) -> None:
+        """A command seals its predecessors, so the open buffer always belongs to later arrivals."""
+        if before not in self._ready:
+            before = None
+        for batch in list(self._ready):
+            if batch is before:
+                break
+            batch.release()
+        if before is None:
+            self._pending_messages.clear()
+            self._stop_timer()
+        if not self._pending_messages and not self._ready.keys() - {before}:
+            self._last_active_time = None
+
+    def _stop_timer(self) -> None:
         if self._timer is not None:
             self._timer.cancel()
+            self._timer = None
         if self._in_processing is not None:
             self._in_processing.cancel()
+            self._in_processing = None
 
     async def _process(self) -> None:
         current = asyncio.current_task()
         try:
             await self._event.wait()
-            if not self._pending_messages:
-                return
-            message = ChannelMessage.from_batch(self._pending_messages)
-            self._pending_messages.clear()
+            if batch := self._seal():
+                self._notify(batch)
         finally:
             self._clear_processing(current)
-        await self._handler(message)
+
+    def deliver(self, message: ChannelMessage) -> None:
+        self._notify(self._record(message))
 
     async def __call__(self, message: ChannelMessage) -> None:
         now = self._loop.time()
         if message.kind == "command":
-            logger.info(
-                "session.message received command session_id={}, content={}", message.session_id, message.content
-            )
-            await self._handler(message)
+            # Record receipt order, but deliver the command first.
+            deadline = self._timer.when() if self._timer else now
+            previous = self._seal()
+            self._stop_timer()
+            self.deliver(message)
+            if previous is not None:
+                # A command must not accelerate work waiting for its debounce deadline.
+                previous.timer = self._loop.call_at(deadline, self._notify, previous)
             return
         if not message.is_active and (
             self._last_active_time is None or now - self._last_active_time > self.active_time_window
