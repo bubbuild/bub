@@ -10,11 +10,13 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
 
 import pytest
 import republic
 
 import bub.builtin.tools as builtin_tools
+from bub.builtin.settings import AgentSettings
 from bub.builtin.shell_manager import ShellManager
 from bub.builtin.tools import (
     bash,
@@ -258,6 +260,59 @@ async def test_foreground_bash_terminates_shell_when_cancelled(tmp_path, monkeyp
     assert manager._shells == {}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("configured", "explicit", "expected"), [(None, None, 120), (45, None, 45), (45, 7, 7)])
+async def test_bash_foreground_timeout_precedence(
+    tmp_path: Path, configured: int | None, explicit: int | None, expected: int
+) -> None:
+    context = _tool_context(tmp_path)
+    if configured is not None:
+        context.state["_runtime_agent"] = SimpleNamespace(settings=AgentSettings(bash_timeout_seconds=configured))
+
+    with patch("asyncio.timeout", wraps=asyncio.timeout) as timeout:
+        await bash.run(command="echo done", timeout_seconds=explicit, context=context)
+
+    timeout.assert_called_once_with(expected)
+
+
+@pytest.mark.asyncio
+async def test_background_bash_ignores_timeout_seconds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manager = ShellManager()
+    monkeypatch.setattr(builtin_tools, "shell_manager", manager)
+
+    started = await bash.run(
+        command=_python_shell("print('ok')"),
+        background=True,
+        timeout_seconds=0,
+        context=_tool_context(tmp_path),
+    )
+    await kill_bash.run(shell_id=_shell_id(started))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("output", "tail"),
+    [
+        pytest.param("old\n" * 10 + "new\n" * 20, "new\n" * 20, id="line-limit"),
+        pytest.param("x" * 2000 + "\nlast", "last", id="char-limit"),
+    ],
+)
+async def test_bash_timeout_bounds_output_tail(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str, tail: str
+) -> None:
+    manager = AsyncMock(spec=ShellManager)
+    manager.start.return_value = SimpleNamespace(shell_id="test", termination_task=None, output=output)
+    manager.wait_closed.side_effect = TimeoutError
+    monkeypatch.setattr(builtin_tools, "shell_manager", manager)
+
+    result = await bash.run(command="build", context=_tool_context(tmp_path))
+
+    assert result == (
+        "command timed out after 120 seconds; continuing in background\nshell_id: test\n"
+        f"output_chars: {len(output)}\noutput_tail:\n{tail}"
+    )
+
+
 @pytest.mark.skipif(os.name == "nt", reason="POSIX process groups")
 @pytest.mark.asyncio
 @pytest.mark.parametrize("shell_exits", [False, True])
@@ -276,8 +331,8 @@ async def test_timed_out_bash_keeps_descendants_until_killed(tmp_path, monkeypat
     try:
         async with asyncio.timeout(5):
             result = await bash.run(command=command, timeout_seconds=1, context=_tool_context(tmp_path))
-        assert "continuing in background" in result
         shell_id = _shell_id(result)
+        assert result == f"command timed out after 1 seconds; continuing in background\nshell_id: {shell_id}"
         shell = manager.get(shell_id)
         assert all(not task.cancelled() for task in shell.read_tasks)
         pid = int(pid_file.read_text())
@@ -316,14 +371,19 @@ async def test_timed_out_bash_preserves_output_and_completes_in_background(
         result = await bash.run(
             command=command, timeout_seconds=1, context=_tool_context(tmp_path, session_id="session:target")
         )
-        assert "continuing in background" in result
         shell_id = _shell_id(result)
+        assert result == (
+            f"command timed out after 1 seconds; continuing in background\nshell_id: {shell_id}\n"
+            "output_chars: 15\noutput_tail:\nbefore timeout\n"
+        )
         shell = manager.get(shell_id)
         assert shell.returncode is None
         assert shell.session_id == "session:target"
         output = await bash_output.run(shell_id=shell_id)
-        assert "status: running" in output
-        assert "before timeout" in output
+        assert output == (
+            f"id: {shell_id}\nstatus: running\nexit_code: null\n"
+            "range: 0-15/15\nnext_offset: 15\neof: false\noutput:\nbefore timeout"
+        )
 
         gate.touch()
         async with asyncio.timeout(5):
@@ -433,10 +493,10 @@ async def test_bash_output_pages_through_a_finished_background_shell(tmp_path, m
         await asyncio.gather(*shell.read_tasks)
 
     first = await bash_output.run(shell_id=shell_id, limit=6)
-    assert first.endswith("next_offset: 6\noutput:\nfirst")
+    assert first.endswith("range: 0-6/13\nnext_offset: 6\neof: false\noutput:\nfirst")
     rest = await bash_output.run(shell_id=shell_id, offset=6)
     assert "status: exited" in rest
-    assert rest.endswith("output:\nsecond")
+    assert rest.endswith("range: 6-13/13\nnext_offset: 13\neof: true\noutput:\nsecond")
     assert manager._shells == {}
 
 
@@ -481,7 +541,7 @@ async def test_quit_tool_terminates_background_shells_for_current_session(tmp_pa
     target_started = await bash.run(
         command=_python_shell("import time; time.sleep(10)"),
         background=background,
-        timeout_seconds=0,
+        timeout_seconds=1,
         context=_tool_context(tmp_path, session_id="session:target"),
     )
     target_shell_id = _shell_id(target_started)

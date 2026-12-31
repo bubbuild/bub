@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 DEFAULT_MODEL = "openrouter:openrouter/free"
 DEFAULT_MAX_TOKENS = 16384
+DEFAULT_BASH_TIMEOUT_SECONDS = 120
 
 
 def _provider_env_name(provider: str) -> str:
@@ -95,6 +96,11 @@ class AgentSettings(Settings):
     )
     subagent_timeout_seconds: int | None = Field(
         default=None, gt=0, description="Default time limit of one subagent run; None means no limit."
+    )
+    bash_timeout_seconds: int = Field(
+        default=DEFAULT_BASH_TIMEOUT_SECONDS,
+        gt=0,
+        description="Default foreground timeout in seconds for the bash tool.",
     )
     model_timeout_seconds: int | None = None
     client_args: dict[str, Any] = Field(default_factory=dict)

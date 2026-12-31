@@ -14,7 +14,7 @@ import republic
 from pydantic import BaseModel, Field
 
 from bub.builtin.environment import environment_from_state
-from bub.builtin.settings import load_settings, set_session_setting
+from bub.builtin.settings import DEFAULT_BASH_TIMEOUT_SECONDS, load_settings, set_session_setting
 from bub.builtin.shell_manager import shell_manager
 from bub.builtin.subagents import SUBAGENT_TOOLS, subagent_manager
 from bub.builtin.subagents import SubAgentInput as SubAgentInput
@@ -28,7 +28,9 @@ if TYPE_CHECKING:
     from bub.builtin.agent import BubAgent
     from bub.core.tape import Tape
 
-DEFAULT_COMMAND_TIMEOUT_SECONDS = 30
+DEFAULT_COMMAND_TIMEOUT_SECONDS = DEFAULT_BASH_TIMEOUT_SECONDS
+TIMEOUT_TAIL_LINES = 20
+TIMEOUT_TAIL_CHARS = 2_000
 DEFAULT_HEADERS = {"accept": "text/markdown"}
 DEFAULT_REQUEST_TIMEOUT_SECONDS = 10
 TOOL_DESCRIBE_TOOL_NAME = "tool.describe"
@@ -150,6 +152,23 @@ def _raise_for_failed_shell(returncode: int | None, output: str) -> None:
     raise RuntimeError(f"command exited with code {returncode}\noutput:\n{body}")
 
 
+def _bash_timeout(timeout_seconds: int | None, context: ToolContext) -> int:
+    if timeout_seconds is None:
+        settings = getattr(context.state.get("_runtime_agent"), "settings", None)
+        timeout_seconds = getattr(settings, "bash_timeout_seconds", DEFAULT_COMMAND_TIMEOUT_SECONDS)
+    if timeout_seconds <= 0:
+        raise ValueError("timeout_seconds must be positive")
+    return timeout_seconds
+
+
+def _timeout_tail(output: str) -> str:
+    # Include one extra character to identify the first line that crosses the limit.
+    lines = output[-(TIMEOUT_TAIL_CHARS + 1) :].splitlines(keepends=True)
+    if len(output) > TIMEOUT_TAIL_CHARS and len(lines) > 1:
+        lines = lines[1:]
+    return "".join(lines[-TIMEOUT_TAIL_LINES:])[-TIMEOUT_TAIL_CHARS:]
+
+
 def _get_agent(context: ToolContext) -> BubAgent:
     if "_runtime_agent" not in context.state:
         raise RuntimeError("no runtime agent found in tool context")
@@ -265,17 +284,19 @@ def _render_anchors(result: dict[str, list[str]]) -> str:
 async def bash(
     command: str,
     cwd: str | None = None,
-    timeout_seconds: int = DEFAULT_COMMAND_TIMEOUT_SECONDS,
+    timeout_seconds: int | None = None,
     background: bool = False,
     *,
     context: ToolContext,
 ) -> str:
-    """Run a shell command. Use background=true to keep it running and fetch output later via bash_output.
+    """Run a shell command. Set background=true to return a shell ID immediately (ignores timeout_seconds).
 
-    Foreground commands that exceed timeout_seconds continue in the background
-    and return a shell ID. Use bash.output to read output or bash.kill to stop them.
-    Background commands do not use timeout_seconds.
+    Set timeout_seconds to override the foreground timeout (default: 120 seconds).
+    On timeout the command continues in the background and returns a shell ID with any recent output.
+    Use bash.output to read more or bash.kill to stop it.
     """
+    effective_timeout = None if background else _bash_timeout(timeout_seconds, context)
+
     environment = environment_from_state(context.state)
     target_cwd = environment.resolve_path(cwd) if cwd else None
     raw_session_id = context.state.get("session_id")
@@ -284,7 +305,7 @@ async def bash(
     if background:
         return f"Shell started, shell_id: {shell.shell_id}\nRetrieve the output with bash_output or terminate it with bash_kill."
     try:
-        async with asyncio.timeout(timeout_seconds):
+        async with asyncio.timeout(effective_timeout):
             shell = await shell_manager.wait_closed(shell.shell_id)
     except asyncio.CancelledError:
         with contextlib.suppress(KeyError):
@@ -294,27 +315,38 @@ async def bash(
         # Cancellation during descendant cleanup waits for termination to finish.
         # A released shell must not be advertised as a running background command.
         if shell.termination_task is None or not shell.termination_task.done():
-            return f"command timed out after {timeout_seconds} seconds; continuing in background\nshell_id: {shell.shell_id}"
+            result = (
+                f"command timed out after {effective_timeout} seconds; continuing in background\n"
+                f"shell_id: {shell.shell_id}"
+            )
+            if output := shell.output:
+                result += f"\noutput_chars: {len(output)}\noutput_tail:\n{_timeout_tail(output)}"
+            return result
     _raise_for_failed_shell(shell.returncode, shell.output)
     return shell.output.strip() or "(no output)"
 
 
 @tool(name="bash.output", exposure="direct")
 async def bash_output(shell_id: str, offset: int = 0, limit: int | None = None) -> str:
-    """Read buffered output from a background shell, with optional offset/limit for incremental polling."""
+    """Read buffered shell output by character offset and limit. Resume at next_offset until eof is true."""
     shell = shell_manager.get(shell_id)
     if shell.returncode is not None:
         # Keep the shell until its output has been read to the end, so later pages stay available.
         shell = await shell_manager.wait_closed(shell_id, release=False)
     output = shell.output
-    start = max(0, min(offset, len(output)))
-    end = len(output) if limit is None else min(len(output), start + max(0, limit))
-    if shell.returncode is not None and end == len(output):
+    total = len(output)
+    start = max(0, min(offset, total))
+    end = total if limit is None else min(total, start + max(0, limit))
+    eof = shell.returncode is not None and end == total
+    if eof:
         shell_manager.release(shell_id)
     chunk = output[start:end].rstrip()
     exit_code = "null" if shell.returncode is None else str(shell.returncode)
     body = chunk or "(no output)"
-    return f"id: {shell.shell_id}\nstatus: {shell.status}\nexit_code: {exit_code}\nnext_offset: {end}\noutput:\n{body}"
+    return (
+        f"id: {shell.shell_id}\nstatus: {shell.status}\nexit_code: {exit_code}\n"
+        f"range: {start}-{end}/{total}\nnext_offset: {end}\neof: {str(eof).lower()}\noutput:\n{body}"
+    )
 
 
 @tool(name="bash.kill", exposure="direct")

@@ -18,14 +18,14 @@ This page lists all built-in tools and session commands included in the Bub app 
 ### `bash` {#bash}
 
 ```text
-bash(command, cwd=None, timeout_seconds=30, background=False)
+bash(command, cwd=None, timeout_seconds=None, background=False)
 ```
 
 | Parameter | Type | Description |
 | --- | --- | --- |
 | `command` | `str` | Shell command string to execute |
 | `cwd` | `str \| None` | Working directory; relative paths resolve against `Environment.workspace` |
-| `timeout_seconds` | `float` | Foreground wait timeout in seconds (default 30); on timeout, the process moves to the background and returns a `shell_id` instead of failing |
+| `timeout_seconds` | `int \| None` | Foreground wait timeout in seconds (defaults to `BUB_BASH_TIMEOUT_SECONDS` / `120`); on timeout, the process moves to the background and returns a `shell_id` plus any recent output tail instead of failing |
 | `background` | `bool` | Start directly in the background and return `shell_id` immediately (ignores `timeout_seconds`) |
 
 A non-zero foreground exit code returns a tool error containing any captured output; a successful foreground command with no output returns `(no output)`.
@@ -42,7 +42,7 @@ bash.output(shell_id, offset=0, limit=None)
 | `offset` | `int` | Starting **character offset** (not line number; clamped between `0` and current buffer length) |
 | `limit` | `int \| None` | Maximum characters to read |
 
-Returns `status`, `exit_code` (`null` while running), `output`, and `next_offset` for the next incremental read.
+Returns `status`, `exit_code` (`null` while running), `range` (`start-end/total`), `next_offset`, `eof`, and `output` for incremental reading.
 
 ### `bash.kill` {#bash-kill}
 

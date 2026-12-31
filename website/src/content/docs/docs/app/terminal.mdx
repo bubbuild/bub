@@ -130,4 +130,4 @@ Use the returned `shell_id` to read output incrementally or stop the process:
 ```
 
 - `offset` and `limit` are **character offsets** (not line numbers); pass the returned `next_offset` to the next read.
-- Foreground `bash` calls wait **30 seconds** by default (configurable via `timeout_seconds`). On timeout, the process moves to the background and returns a `shell_id` instead of failing. Background processes are cleaned up when the app exits.
+- Foreground `bash` calls wait **120 seconds** by default (configurable via `BUB_BASH_TIMEOUT_SECONDS` or per-call `timeout_seconds`). On timeout, the process moves to the background and returns a `shell_id` with any recent output tail instead of failing. Background processes are cleaned up when the app exits.

@@ -47,6 +47,7 @@ description: Bub 应用层配置项完整参考：查阅所有 BUB_* 环境变�
 | `BUB_MAX_TOKENS` | `16384` | `max_tokens` | [AgentSettings](#agent-settings) |
 | `BUB_SUBAGENT_MAX_CONCURRENCY` | `4` | `subagent_max_concurrency` | [AgentSettings](#agent-settings) |
 | `BUB_SUBAGENT_TIMEOUT_SECONDS` | `null` | `subagent_timeout_seconds` | [AgentSettings](#agent-settings) |
+| `BUB_BASH_TIMEOUT_SECONDS` | `120` | `bash_timeout_seconds` | [AgentSettings](#agent-settings) |
 | `BUB_MODEL_TIMEOUT_SECONDS` | `null` | `model_timeout_seconds` | [AgentSettings](#agent-settings) |
 | `BUB_CLIENT_ARGS` | `{}` | `client_args` | [`client_args`](#client-args) |
 | `BUB_COMPLETION_ARGS` | `{}` | `completion_args` | [`completion_args`](#completion-args) |
@@ -85,6 +86,7 @@ class AgentSettings(Settings):
     max_tokens: int = 16384
     subagent_max_concurrency: int = 4
     subagent_timeout_seconds: int | None = None
+    bash_timeout_seconds: int = 120
     model_timeout_seconds: int | None = None
     client_args: dict[str, Any] = {}
     completion_args: dict[str, Any] = {}
@@ -105,6 +107,7 @@ class AgentSettings(Settings):
 | `BUB_MAX_TOKENS` | `16384` | `max_tokens` | 单次模型生成的默认最大输出 Token 数（`codex:` 模型不传该项） |
 | `BUB_SUBAGENT_MAX_CONCURRENCY` | `4` | `subagent_max_concurrency` | 进程内同时运行的[子 Agent](/zh-cn/docs/app/subagents/) 数量上限 |
 | `BUB_SUBAGENT_TIMEOUT_SECONDS` | `null` | `subagent_timeout_seconds` | 单个子 Agent 的默认超时秒数（`null` 表示不限时） |
+| `BUB_BASH_TIMEOUT_SECONDS` | `120` | `bash_timeout_seconds` | `bash` 命令的默认前台超时秒数（正整数）。可在单次调用中通过 `timeout_seconds` 覆盖。超时后命令会在后台继续运行。 |
 | `BUB_MODEL_TIMEOUT_SECONDS` | `null` | `model_timeout_seconds` | 单次模型调用（含流式输出全过程）的超时秒数 |
 | `BUB_CLIENT_ARGS` | `{}` | `client_args` | 传给底层模型客户端构造函数的额外参数（JSON 对象） |
 | `BUB_COMPLETION_ARGS` | `{}` | `completion_args` | 传给每次模型生成请求的额外参数（JSON 对象） |
@@ -316,6 +319,7 @@ max_steps: 100
 max_tokens: 16384
 subagent_max_concurrency: 4
 subagent_timeout_seconds: 600
+bash_timeout_seconds: 180
 model_timeout_seconds: 120
 client_args:
   timeout: 60
