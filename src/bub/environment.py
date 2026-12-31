@@ -16,7 +16,9 @@ import contextlib
 import os
 import shutil
 import signal
+import stat
 import sys
+import uuid
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -265,9 +267,18 @@ class LocalEnvironment(Environment):
 
     async def write_text(self, path: str, content: str) -> None:
         def write() -> None:
-            target = Path(path)
+            raw = Path(path)
+            target = raw.resolve() if raw.is_symlink() else raw
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(content, encoding="utf-8", newline="")
+            tmp = target.parent / f".{target.name}.{uuid.uuid4().hex}.tmp"
+            try:
+                with tmp.open("x", encoding="utf-8", newline="") as file:
+                    with contextlib.suppress(OSError):
+                        os.chmod(tmp, stat.S_IMODE(target.stat().st_mode))
+                    file.write(content)
+                os.replace(tmp, target)
+            finally:
+                tmp.unlink(missing_ok=True)
 
         await asyncio.to_thread(write)
 

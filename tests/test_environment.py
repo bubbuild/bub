@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import stat
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -11,7 +13,7 @@ from bub.builtin.environment import environment_from_state
 from bub.builtin.shell_manager import ShellManager
 from bub.core.store import AsyncTapeStoreAdapter, InMemoryTapeStore
 from bub.core.tape import Tape, TapeContext
-from bub.core.tools import ToolContext
+from bub.core.tools import ToolContext, ToolExecutor
 from bub.environment import ENVIRONMENT_STATE_KEY, CallTool, Environment, LocalEnvironment, LocalProcess, Process
 from bub.framework import BubFramework
 from bub.hooks import hookimpl
@@ -168,6 +170,134 @@ async def test_fs_edit_matches_lines_across_mixed_line_endings(tmp_path: Path) -
     await builtin_tools.fs_edit.run(path="a.txt", old="x = 1\ny = 2", new="x = 0\ny = 0", context=context)
 
     assert (tmp_path / "a.txt").read_bytes() == b"x = 0\ny = 0\nz = 3\n"
+
+
+@pytest.mark.asyncio
+async def test_fs_edit_keeps_all_disjoint_edits_in_one_batch(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    path = tmp_path / "notes.txt"
+    words = [f"item-{i:02}" for i in range(16)]
+    path.write_text("\n".join(words), encoding="utf-8")
+
+    result = await ToolExecutor().execute_many(
+        [(builtin_tools.fs_edit, {"path": path.name, "old": word, "new": word.upper()}) for word in words],
+        context=context,
+    )
+
+    assert result.error is None
+    assert path.read_text(encoding="utf-8") == "\n".join(words).upper()
+
+
+@pytest.mark.asyncio
+async def test_fs_edit_serializes_path_aliases_across_local_environments(tmp_path: Path) -> None:
+    path = tmp_path / "notes.txt"
+    path.write_text("one two three", encoding="utf-8")
+    (tmp_path / "sub").mkdir()
+
+    async def edit(alias: str, word: str) -> None:
+        context = _context(tmp_path, LocalEnvironment(tmp_path))
+        await builtin_tools.fs_edit.run(path=alias, old=word, new=word.upper(), context=context)
+
+    await asyncio.gather(
+        edit(path.name, "one"),
+        edit(str(tmp_path / "sub" / ".." / path.name), "two"),
+        edit(str(path), "three"),
+    )
+
+    assert path.read_text(encoding="utf-8") == "ONE TWO THREE"
+
+
+@pytest.mark.asyncio
+async def test_fs_edit_only_one_competing_replacement_succeeds(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    path = tmp_path / "notes.txt"
+    path.write_text("original", encoding="utf-8")
+
+    results = await asyncio.gather(
+        builtin_tools.fs_edit.run(path=path.name, old="original", new="one", context=context),
+        builtin_tools.fs_edit.run(path=path.name, old="original", new="two", context=context),
+        return_exceptions=True,
+    )
+
+    assert results.count(f"edited: {path}") == 1
+    assert any(isinstance(result, ValueError) and "not found" in str(result) for result in results)
+    assert path.read_text(encoding="utf-8") in {"one", "two"}
+
+
+@pytest.mark.asyncio
+async def test_fs_write_publishes_only_complete_files_to_external_readers(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    path = tmp_path / "notes.txt"
+    versions = [char * 65536 for char in "abc"]
+    path.write_text(versions[0], encoding="utf-8")
+
+    async def write_repeatedly(content: str) -> None:
+        for _ in range(16):
+            await builtin_tools.fs_write.run(path=path.name, content=content, context=context)
+
+    writes = asyncio.gather(write_repeatedly(versions[1]), write_repeatedly(versions[2]))
+    try:
+        while not writes.done():
+            content = path.read_text(encoding="utf-8")
+            assert content in versions, f"observed an incomplete write ({len(content)} characters)"
+            await asyncio.sleep(0)
+    finally:
+        await writes
+
+
+@pytest.mark.skipif(os.name != "posix", reason="requires POSIX modes and symlinks")
+@pytest.mark.asyncio
+async def test_fs_edit_and_write_follow_symlinks_and_preserve_modes(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    reference = tmp_path / "reference.txt"
+    reference.write_text("ref", encoding="utf-8")
+    created = tmp_path / "created.txt"
+    await builtin_tools.fs_write.run(path=created.name, content="fresh", context=context)
+    assert stat.S_IMODE(created.stat().st_mode) == stat.S_IMODE(reference.stat().st_mode)
+
+    target = tmp_path / "script"
+    target.write_text("one", encoding="utf-8")
+    target.chmod(0o755)
+    link = tmp_path / "link"
+    link.symlink_to(target.name)
+
+    await builtin_tools.fs_edit.run(path=str(link), old="one", new="two", context=context)
+    assert link.is_symlink()
+    assert target.read_text(encoding="utf-8") == "two"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755
+
+    await builtin_tools.fs_write.run(path=str(link), content="three", context=context)
+    assert link.is_symlink()
+    assert target.read_text(encoding="utf-8") == "three"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o755
+
+    dangling = tmp_path / "dangling"
+    dangling_target = tmp_path / "later.txt"
+    dangling.symlink_to(dangling_target.name)
+    await builtin_tools.fs_write.run(path=str(dangling), content="created via link", context=context)
+    assert dangling.is_symlink()
+    assert dangling_target.read_text(encoding="utf-8") == "created via link"
+    assert list(tmp_path.glob(".*.tmp")) == []
+
+
+@pytest.mark.asyncio
+async def test_fs_edit_serializes_updates_in_custom_environment(tmp_path: Path) -> None:
+    class YieldingEnvironment(MemoryEnvironment):
+        __slots__ = ()
+
+        async def read_text(self, path: str) -> str:
+            text = await super().read_text(path)
+            await asyncio.sleep(0)
+            return text
+
+    context = _context(tmp_path, YieldingEnvironment())
+    await builtin_tools.fs_write.run(path="notes.txt", content="one two", context=context)
+    await asyncio.gather(
+        builtin_tools.fs_edit.run(path="notes.txt", old="one", new="ONE", context=context),
+        builtin_tools.fs_edit.run(path="notes.txt", old="two", new="TWO", context=context),
+    )
+
+    assert await builtin_tools.fs_read.run(path="notes.txt", context=context) == "ONE TWO"
 
 
 @pytest.mark.asyncio
