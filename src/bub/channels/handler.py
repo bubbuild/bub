@@ -40,6 +40,14 @@ class BufferedMessageHandler:
             task.add_done_callback(self._clear_processing)
             self._in_processing = task
 
+    def close(self) -> None:
+        """Discard buffered messages when the session ends."""
+        self._pending_messages.clear()
+        if self._timer is not None:
+            self._timer.cancel()
+        if self._in_processing is not None:
+            self._in_processing.cancel()
+
     async def _process(self) -> None:
         current = asyncio.current_task()
         try:

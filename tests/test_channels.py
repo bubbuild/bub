@@ -667,6 +667,90 @@ async def test_channel_manager_on_receive_uses_buffer_for_debounced_channel(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("session_id", ["telegram:chat", "tenant:chat"])
+async def test_quit_discards_only_the_matching_buffer(load_config, session_id: str) -> None:
+    load_config("debounce_seconds: 0")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=True)})
+    framework.resolved_sessions["telegram:chat"] = session_id
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message("other", session_id="telegram:other", is_active=True))
+    await manager.on_receive(_message(",quit", kind="command"))
+    command, source = manager._messages.get_nowait()
+    assert await manager._admit_message(command, source)
+
+    await manager.quit(command.session_id)
+    await manager.on_receive(_message("inactive"))
+    await manager.on_receive(_message("new", is_active=True))
+
+    batches = [await asyncio.wait_for(manager._messages.get(), timeout=1) for _ in range(2)]
+    assert {message.content for message, _ in batches} == {"other", "new"}
+    assert manager._messages.empty()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["queue", "resolve_session", "admit_message", "steer_message"])
+async def test_quit_retires_flushed_batches_before_dispatch(load_config, stage: str) -> None:
+    load_config("debounce_seconds: 0")
+    channel = FakeChannel("telegram", needs_debounce=True)
+    framework = FakeFramework({"telegram": channel})
+    framework.resolved_sessions["telegram:chat"] = "tenant:chat"
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    paused = asyncio.Event()
+    resumed = asyncio.Event()
+    process = framework.process_inbound
+
+    if stage == "queue":
+        paused.set()
+    else:
+        hook = getattr(framework, stage)
+
+        async def suspend(message: ChannelMessage, **kwargs):
+            if message.content == "old":
+                paused.set()
+                await resumed.wait()
+            return await hook(message=message, **kwargs)
+
+        setattr(framework, stage, suspend)
+    if stage == "steer_message":
+        framework.admission_decisions.extend([None, AdmitDecision("steer")])
+
+    async def run(message: ChannelMessage, stream_output: bool = False):
+        if message.kind == "command":
+            await paused.wait()
+            await manager.quit(message.session_id)
+            resumed.set()
+            await manager.on_receive(_message("new", is_active=True))
+        elif message.content == "new":
+            channel.stop_event.set()
+        return await process(message, stream_output)
+
+    framework.process_inbound = run
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message(",quit", kind="command"))
+    # Ensure the old batch is already queued behind the command.
+    await manager._session_handlers["telegram:chat"]._in_processing
+    await asyncio.wait_for(manager.listen_and_run(), timeout=2)
+
+    assert [message.content for message, _ in framework.process_calls] == [",quit", "new"]
+
+
+@pytest.mark.asyncio
+async def test_shutdown_discards_debounce_buffers(load_config) -> None:
+    load_config("debounce_seconds: 60")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=True)})
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    await manager.on_receive(_message("old", is_active=True))
+    task = manager._session_handlers["telegram:chat"]._in_processing
+
+    await manager.shutdown()
+    await asyncio.sleep(0)
+
+    assert task.cancelled()
+    assert not manager._session_handlers
+
+
+@pytest.mark.asyncio
 async def test_channel_manager_shutdown_cancels_tasks_and_stops_enabled_channels(load_config) -> None:
     _load_channel_config(load_config)
     telegram = FakeChannel("telegram")
