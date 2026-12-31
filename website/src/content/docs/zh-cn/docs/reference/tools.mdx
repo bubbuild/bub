@@ -66,6 +66,8 @@ fs.read(path, offset=0, limit=None)
 | `offset` | `int` | 起始行号（从 `0` 开始，默认 `0`） |
 | `limit` | `int \| None` | 最多读取的行数（省略时读到文件末尾） |
 
+读取文本文件时会返回 RFC-822 风格的范围头（`path`、`lines`、可选 `next_offset`、`eof`、`content:`）以及未经修改的原始行，方便直接复制到 `fs.edit`。
+
 除读取 UTF-8 文本文件外，当 `path` 指向 `.png`、`.jpg`、`.jpeg`、`.webp` 或 `.gif` 图片（且不超过 10 MiB）时，会作为多模态图片对象返回给模型（此时忽略 `offset` 和 `limit`）。
 
 ### `fs.write` {#fs-write}
@@ -74,7 +76,7 @@ fs.read(path, offset=0, limit=None)
 fs.write(path, content)
 ```
 
-将完整的 UTF-8 文本写入 `path`（自动创建缺失的父目录；已存在的文件会被直接覆盖）。
+将完整的 UTF-8 文本写入 `path`（自动创建缺失的父目录；已存在的文件会被直接覆盖），并返回包含行数与 UTF-8 字节数的回执。
 
 ### `fs.edit` {#fs-edit}
 
@@ -82,7 +84,7 @@ fs.write(path, content)
 fs.edit(path, old, new, start=0)
 ```
 
-从第 `start` 行（从 `0` 开始）起，将文件中所有与 `old` 完全匹配的字面文本替换为 `new`；`old` 为空或未找到匹配项时返回工具错误。
+从第 `start` 行（从 `0` 开始）起，将文件中所有与 `old` 完全匹配的字面文本替换为 `new`，并返回替换次数与有界的 POSIX unified diff（默认 3 行上下文，按行边界封顶于 60 行 / 3,000 字符；零变更或仅末尾换行符变化时省略 diff）。`old` 为空或未找到匹配项时返回工具错误。
 
 ## 网页抓取 {#web}
 

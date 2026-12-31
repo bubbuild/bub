@@ -66,6 +66,8 @@ fs.read(path, offset=0, limit=None)
 | `offset` | `int` | Zero-based starting line number (default `0`) |
 | `limit` | `int \| None` | Maximum number of lines to read (reads to end of file when omitted) |
 
+Text reads return an RFC-822 style range header (`path`, `lines`, optional `next_offset`, `eof`, `content:`) followed by the unmodified lines so slices can be copied directly into `fs.edit`.
+
 In addition to UTF-8 text files, `.png`, `.jpg`, `.jpeg`, `.webp`, and `.gif` files up to 10 MiB are returned as multimodal image objects for the model to inspect (`offset` and `limit` are ignored for images).
 
 ### `fs.write` {#fs-write}
@@ -74,7 +76,7 @@ In addition to UTF-8 text files, `.png`, `.jpg`, `.jpeg`, `.webp`, and `.gif` fi
 fs.write(path, content)
 ```
 
-Writes complete UTF-8 text to `path` (creates missing parent directories automatically and overwrites existing files).
+Writes complete UTF-8 text to `path` (creates missing parent directories automatically and overwrites existing files) and returns a receipt with line and UTF-8 byte counts.
 
 ### `fs.edit` {#fs-edit}
 
@@ -82,7 +84,7 @@ Writes complete UTF-8 text to `path` (creates missing parent directories automat
 fs.edit(path, old, new, start=0)
 ```
 
-Replaces all exact literal occurrences of `old` with `new` starting from line `start` (zero-based); returns a tool error if `old` is empty or no match is found.
+Replaces all exact literal occurrences of `old` with `new` starting from line `start` (zero-based) and returns a receipt with replacement count and a bounded POSIX unified diff (`n=3`, capped at 60 lines / 3,000 chars on line boundaries; omitted when only the trailing newline changes or on a zero-change edit). Returns a tool error if `old` is empty or no match is found.
 
 ## Web {#web}
 
