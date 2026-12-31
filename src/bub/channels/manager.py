@@ -2,7 +2,9 @@ import asyncio
 import contextlib
 import contextvars
 import functools
-from collections.abc import AsyncIterable, Collection
+from collections import deque
+from collections.abc import AsyncIterable, Collection, Iterable
+from itertools import count
 
 from loguru import logger
 from pydantic import Field
@@ -12,8 +14,7 @@ from bub import config
 from bub.application import Outcome, WorkChanged
 from bub.channels.admission import AdmitDecision, SessionTurnController, TurnSnapshot
 from bub.channels.base import Channel, Interface, Lifecycle
-from bub.channels.contracts import MessageHandler
-from bub.channels.handler import BufferedMessageHandler
+from bub.channels.handler import BufferedMessageHandler, MessageBatch
 from bub.channels.message import ChannelMessage
 from bub.configure import Settings, ensure_config
 from bub.envelope import Envelope, content_of, field_of
@@ -105,12 +106,15 @@ class ChannelManager:
             self._enabled_channels = list(enabled_channels)
         else:
             self._enabled_channels = self._settings.enabled_channels.split(",")
-        self._messages = asyncio.Queue[ChannelMessage]()
+        self._messages = asyncio.Queue[MessageBatch]()
+        self._batch_order = count()
         self._admitting = False
         self._work_publication: asyncio.Task[WorkChanged] | None = None
         self._started_channels: list[Channel] | None = None
         self._session_controllers: dict[str, SessionTurnController] = {}
-        self._session_handlers: dict[str, MessageHandler] = {}
+        self._session_handlers: dict[str, BufferedMessageHandler] = {}
+        self._resolved_sessions: dict[str, str] = {}
+        self._running: dict[asyncio.Task, MessageBatch] = {}
 
     async def on_receive(self, message: ChannelMessage) -> None:
         channel = message.channel
@@ -119,21 +123,26 @@ class ChannelManager:
             logger.warning(f"Received message from unknown channel '{channel}', ignoring.")
             return
         if session_id not in self._session_handlers:
-            handler: MessageHandler
-            if self._channels[channel].needs_debounce:
-                handler = BufferedMessageHandler(
-                    self._enqueue,
-                    active_time_window=self._settings.active_time_window,
-                    max_wait_seconds=self._settings.max_wait_seconds,
-                    debounce_seconds=self._settings.debounce_seconds,
-                )
-            else:
-                handler = self._enqueue
-            self._session_handlers[session_id] = handler
-        await self._session_handlers[session_id](message)
+            self._session_handlers[session_id] = BufferedMessageHandler(
+                self._enqueue,
+                active_time_window=self._settings.active_time_window,
+                max_wait_seconds=self._settings.max_wait_seconds,
+                debounce_seconds=self._settings.debounce_seconds,
+                order=self._batch_order,
+            )
+        handler = self._session_handlers[session_id]
+        if message.kind == "command":
+            resolved = self._resolved_sessions.get(session_id, session_id)
+            for sibling in self._handlers_for(resolved):
+                sibling.split()
+            handler.deliver(message)
+        elif self._channels[channel].needs_debounce:
+            await handler(message)
+        else:
+            handler.deliver(message)
 
-    async def _enqueue(self, message: ChannelMessage) -> None:
-        await self._messages.put(message)
+    def _enqueue(self, batch: MessageBatch) -> None:
+        self._messages.put_nowait(batch)
         self._admitting = True
         self._notify_work()
 
@@ -188,14 +197,24 @@ class ChannelManager:
 
         return channel.stream_events(message, stream)
 
+    def _handlers_for(self, session_id: str) -> Iterable[BufferedMessageHandler]:
+        for raw_id, handler in self._session_handlers.items():
+            if self._resolved_sessions.get(raw_id, raw_id) == session_id:
+                yield handler
+
     async def quit(self, session_id: str) -> None:
+        current_task = _owning_task.get() or asyncio.current_task()
+        # The invoking command may have awaited other cleanup while newer turns started.
+        boundary = self._running.get(current_task) if current_task else None
+        for handler in self._handlers_for(session_id):
+            handler.clear(boundary)
         controller = self._session_controllers.get(session_id)
         if controller is None:
-            logger.info(f"channel.manager quit session_id={session_id}, cancelled 0 tasks")
             return
-        controller.clear_pending()
-        tasks = set(controller.active_tasks)
-        current_task = _owning_task.get() or asyncio.current_task()
+        controller.pending_queue = deque(
+            item for item in controller.pending_queue if isinstance(item, MessageBatch) and item.live
+        )
+        tasks = {task for task in controller.active_tasks if task not in self._running or not self._running[task].live}
         cancelled_count = 0
         for task in tasks:
             if task is current_task:
@@ -259,6 +278,8 @@ class ChannelManager:
         self._session_controllers.pop(session_id, None)
 
     def _on_task_done(self, session_id: str, task: asyncio.Task) -> None:
+        if batch := self._running.pop(task, None):
+            batch.release()
         outcome: Outcome
         if task.cancelled():
             logger.info("channel.manager task cancelled session_id={}", session_id)
@@ -272,13 +293,24 @@ class ChannelManager:
             self._drop_empty_controller(session_id)
         self._notify_work(outcome)
 
-    async def _admit_message(self, message: ChannelMessage) -> bool:
+    async def _dispatch(self, batch: MessageBatch) -> None:
+        message = batch.message
+        if message is not None and await self._admit_message(message, batch):
+            self._schedule_message(batch)
+
+    async def _admit_message(self, message: ChannelMessage, batch: MessageBatch | None = None) -> bool:
+        raw_id = message.session_id
         try:
-            session_id = await self._resolve_message_session(message)
+            session_id = await self.framework.resolve_session(message)
         except Exception as exc:
             logger.exception("channel.manager resolve_session failed")
             await self.framework._hook_runtime.notify_error(stage="resolve_session", error=exc, message=message)
             return False
+        if batch is not None and not batch.live:
+            return False
+        if raw_id in self._session_handlers:
+            self._resolved_sessions[raw_id] = session_id
+        message.session_id = session_id
         controller = self._controller(session_id)
         state = self._admission_state(message, session_id)
         try:
@@ -290,25 +322,30 @@ class ChannelManager:
         except Exception as exc:
             logger.exception("channel.manager admission hook failed")
             await self.framework._hook_runtime.notify_error(stage="admit_message", error=exc, message=message)
-            return True
-        if decision is None:
+            decision = None
+        try:
+            if batch is not None and not batch.live:
+                return False
+            if decision is not None and decision.action == "steer" and controller.active():
+                handled = await self.framework.steer_message(
+                    message=message, session_id=session_id, state=state, reason=decision.reason
+                )
+                if handled or (batch is not None and not batch.live):
+                    return False
+            return self._apply_admission_decision(controller, message, decision, batch)
+        finally:
             self._drop_empty_controller(session_id)
-            return True
-        admitted = await self._apply_admission_decision(controller, message, decision, state)
-        if not admitted or not controller.active():
-            self._drop_empty_controller(session_id)
-        return admitted
 
-    async def _apply_admission_decision(
+    def _apply_admission_decision(
         self,
         controller: SessionTurnController,
         message: ChannelMessage,
-        decision: AdmitDecision,
-        state: TurnState,
+        decision: AdmitDecision | None,
+        batch: MessageBatch | None,
     ) -> bool:
-        action = decision.action
-        if action == "process":
+        if decision is None or decision.action == "process":
             return True
+        action = decision.action
         if action == "drop":
             logger.info(
                 "channel.manager admission drop session_id={} reason={}",
@@ -316,56 +353,38 @@ class ChannelManager:
                 decision.reason,
             )
             return False
-        if action == "follow_up":
-            return self._queue_pending(controller, message, decision.reason)
-        if action == "steer":
-            if controller.active() and await self.framework.steer_message(
-                message=message,
-                session_id=controller.session_id,
-                state=state,
-                reason=decision.reason,
-            ):
-                return False
-            return self._queue_pending(controller, message, decision.reason)
-        logger.warning("channel.manager admission unknown action={} session_id={}", decision.action, message.session_id)
+        if action in {"follow_up", "steer"}:
+            if not controller.active():
+                return True
+            controller.add_pending(batch or message)
+            logger.info(
+                "channel.manager admission follow_up session_id={} pending_count={} reason={}",
+                message.session_id,
+                len(controller.pending_queue),
+                decision.reason,
+            )
+            return False
+        logger.warning("channel.manager admission unknown action={} session_id={}", action, message.session_id)
         return True
 
-    def _queue_pending(
-        self,
-        controller: SessionTurnController,
-        message: ChannelMessage,
-        reason: str | None,
-    ) -> bool:
-        if not controller.active():
-            return True
-        controller.add_pending(message)
-        logger.info(
-            "channel.manager admission follow_up session_id={} pending_count={} reason={}",
-            message.session_id,
-            len(controller.pending_queue),
-            reason,
-        )
-        return False
-
-    def _schedule_message(self, message: ChannelMessage) -> asyncio.Task:
+    def _schedule_message(self, item: MessageBatch | ChannelMessage) -> None:
+        message = item.take() if isinstance(item, MessageBatch) else item
+        if message is None:
+            return
         controller = self._controller(message.session_id)
         task = asyncio.create_task(self._run_message(message))
         task.add_done_callback(functools.partial(self._on_task_done, message.session_id))
+        if isinstance(item, MessageBatch):
+            self._running[task] = item
         controller.active_tasks.add(task)
-        return task
 
     def _schedule_pending(self, session_id: str) -> None:
         controller = self._session_controllers.get(session_id)
         if controller is None or controller.active():
             return
-        message = controller.pop_pending()
-        if message is not None:
-            self._schedule_message(message)
-
-    async def _resolve_message_session(self, message: ChannelMessage) -> str:
-        session_id = await self.framework.resolve_session(message)
-        message.session_id = session_id
-        return session_id
+        item = controller.pop_pending()
+        if item is not None:
+            self._schedule_message(item)
 
     @staticmethod
     def _admission_state(message: Envelope, session_id: str) -> TurnState:
@@ -428,9 +447,8 @@ class ChannelManager:
                 logger.info("channel.manager started listening")
                 try:
                     while True:
-                        message = await wait_until_stopped(self._messages.get(), stop_event)
-                        if await self._admit_message(message):
-                            self._schedule_message(message)
+                        batch = await wait_until_stopped(self._messages.get(), stop_event)
+                        await self._dispatch(batch)
                         self._admitting = not self._messages.empty()
                         self._notify_work()
                 except asyncio.CancelledError:
@@ -451,6 +469,10 @@ class ChannelManager:
                 logger.info("channel.manager stopped")
 
     async def shutdown(self) -> None:
+        for handler in self._session_handlers.values():
+            handler.clear()
+        self._session_handlers.clear()
+        self._resolved_sessions.clear()
         count = 0
         for controller in list(self._session_controllers.values()):
             controller.clear_pending()

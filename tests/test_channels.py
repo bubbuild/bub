@@ -24,7 +24,7 @@ from bub.channels.admission import AdmitDecision, SessionTurnController, TurnSna
 from bub.channels.base import Channel, Interface, Lifecycle
 from bub.channels.cli import CliChannel
 from bub.channels.cli.renderer import CliRenderer
-from bub.channels.handler import BufferedMessageHandler
+from bub.channels.handler import BufferedMessageHandler, MessageBatch
 from bub.channels.manager import CHANNEL_SYSTEM_PROMPT, ChannelManager
 from bub.channels.message import ChannelMessage, format_front_matter_message
 from bub.channels.telegram import BubMessageFilter, TelegramChannel, TelegramMessageParser
@@ -280,42 +280,24 @@ telegram:
 
 @pytest.mark.asyncio
 async def test_buffered_handler_passes_commands_through_immediately() -> None:
-    handled: list[str] = []
-
-    async def receive(message: ChannelMessage) -> None:
-        handled.append(message.content)
-
-    handler = BufferedMessageHandler(
-        receive,
-        active_time_window=10,
-        max_wait_seconds=10,
-        debounce_seconds=0.01,
-    )
-
+    ready: asyncio.Queue[MessageBatch] = asyncio.Queue()
+    handler = BufferedMessageHandler(ready.put_nowait, active_time_window=10, max_wait_seconds=10, debounce_seconds=60)
     await handler(_message(",help", kind="command"))
-
-    assert handled == [",help"]
+    assert ready.get_nowait().take().content == ",help"
 
 
 @pytest.mark.asyncio
 async def test_buffered_handler_filters_and_batches_ordinary_comma_text() -> None:
-    handled: list[str] = []
-    received = asyncio.Event()
-
-    async def receive(message: ChannelMessage) -> None:
-        handled.append(message.content)
-        received.set()
-
-    handler = BufferedMessageHandler(receive, active_time_window=10, max_wait_seconds=10, debounce_seconds=0.01)
+    ready: asyncio.Queue[MessageBatch] = asyncio.Queue()
+    handler = BufferedMessageHandler(ready.put_nowait, active_time_window=10, max_wait_seconds=10, debounce_seconds=0)
     await handler(_message(",ignored"))
-    assert handled == []
-
     await handler(_message(",help", is_active=True))
     await handler(_message("hello", is_active=True))
 
-    assert handled == []
-    await asyncio.wait_for(received.wait(), timeout=1)
-    assert handled == [",help\nhello"]
+    assert ready.empty()
+    batch = await asyncio.wait_for(ready.get(), timeout=1)
+    assert batch.take().content == ",help\nhello"
+    assert ready.empty()
 
 
 def test_channel_message_batch_joins_text_and_falls_back_to_content() -> None:
@@ -635,35 +617,254 @@ async def test_cli_channel_admit_message_steers_when_turn_is_running() -> None:
 
 
 @pytest.mark.asyncio
-async def test_channel_manager_on_receive_uses_buffer_for_debounced_channel(
-    monkeypatch: pytest.MonkeyPatch, load_config
-) -> None:
-    _load_channel_config(load_config, enabled_channels="telegram")
+async def test_channel_manager_on_receive_uses_buffer_for_debounced_channel(load_config) -> None:
+    load_config("debounce_seconds: 0")
     telegram = FakeChannel("telegram", needs_debounce=True)
     manager = ChannelManager(FakeFramework({"telegram": telegram}), enabled_channels=["telegram"])
-    calls: list[ChannelMessage] = []
+    await manager.on_receive(_message("first", is_active=True))
+    await manager.on_receive(_message("second", is_active=True))
 
-    class StubBufferedMessageHandler:
-        def __init__(
-            self, handler, *, active_time_window: float, max_wait_seconds: float, debounce_seconds: float
-        ) -> None:
-            self.handler = handler
-            self.settings = (active_time_window, max_wait_seconds, debounce_seconds)
+    assert manager._messages.empty()
+    batch = await asyncio.wait_for(manager._messages.get(), timeout=1)
+    assert batch.take().content == "first\nsecond"
+    assert manager._messages.empty()
 
-        async def __call__(self, message: ChannelMessage) -> None:
-            calls.append(message)
 
-    import bub.channels.manager as manager_module
+@pytest.mark.asyncio
+@pytest.mark.parametrize("session_id", ["telegram:chat", "tenant:chat"])
+async def test_quit_discards_only_the_matching_buffer(load_config, session_id: str) -> None:
+    load_config("debounce_seconds: 0")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=True)})
+    framework.resolved_sessions["telegram:chat"] = session_id
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message("other", session_id="telegram:other", is_active=True))
+    await manager.on_receive(_message(",quit", kind="command"))
+    command = manager._messages.get_nowait()
+    assert await manager._admit_message(command.take(), command)
+    await manager.quit(session_id)
+    await manager.on_receive(_message("inactive"))
+    await manager.on_receive(_message("new", is_active=True))
 
-    monkeypatch.setattr(manager_module, "BufferedMessageHandler", StubBufferedMessageHandler)
+    batches = [await asyncio.wait_for(manager._messages.get(), timeout=1) for _ in range(2)]
+    assert {batch.take().content for batch in batches} == {"other", "new"}
+    assert manager._messages.empty()
 
-    message = _message("hello", channel="telegram")
-    await manager.on_receive(message)
-    await manager.on_receive(message)
 
-    assert calls == [message, message]
-    assert message.session_id in manager._session_handlers
-    assert isinstance(manager._session_handlers[message.session_id], StubBufferedMessageHandler)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["queue", "resolve_session", "admit_message", "steer_message"])
+async def test_quit_retires_flushed_batches_before_dispatch(load_config, stage: str) -> None:
+    load_config("debounce_seconds: 0")
+    channel = FakeChannel("telegram", needs_debounce=True)
+    framework = FakeFramework({"telegram": channel})
+    framework.resolved_sessions["telegram:chat"] = "tenant:chat"
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    paused = asyncio.Event()
+    resumed = asyncio.Event()
+    process = framework.process_inbound
+
+    if stage == "queue":
+        paused.set()
+    else:
+        hook = getattr(framework, stage)
+
+        async def suspend(message: ChannelMessage, **kwargs):
+            if message.content == "old":
+                paused.set()
+                await resumed.wait()
+            return await hook(message=message, **kwargs)
+
+        setattr(framework, stage, suspend)
+    if stage == "steer_message":
+        framework.admission_decisions.extend([None, AdmitDecision("steer")])
+
+    async def run(message: ChannelMessage, stream_output: bool = False):
+        if message.kind == "command":
+            await paused.wait()
+            await manager.quit(message.session_id)
+            resumed.set()
+            await manager.on_receive(_message("new", is_active=True))
+        elif message.content == "new":
+            channel.stop_event.set()
+        return await process(message, stream_output)
+
+    framework.process_inbound = run
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message(",quit", kind="command"))
+    # Start with the command and the expired batch queued in that order.
+    command = manager._messages.get_nowait()
+    previous = await asyncio.wait_for(manager._messages.get(), timeout=1)
+    manager._messages.put_nowait(command)
+    manager._messages.put_nowait(previous)
+    await asyncio.wait_for(manager.listen_and_run(), timeout=2)
+
+    assert [message.content for message, _ in framework.process_calls] == [",quit", "new"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("debounce", [True, False])
+@pytest.mark.parametrize("stage", ["queued", "running", "pending"])
+async def test_quit_preserves_messages_received_before_command_finishes(
+    load_config, debounce: bool, stage: str
+) -> None:
+    load_config("debounce_seconds: 0")
+    channel = FakeChannel("telegram", needs_debounce=debounce)
+    framework = FakeFramework({"telegram": channel})
+    framework.resolved_sessions["telegram:chat"] = "tenant:chat"
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    started = asyncio.Event()
+    finished = asyncio.Event()
+    process = framework.process_inbound
+
+    async def run(message: ChannelMessage, stream_output: bool = False):
+        if message.kind == "command":
+            await started.wait()
+            await manager.quit(message.session_id)
+            finished.set()
+        elif message.content == "new":
+            started.set()
+            await finished.wait()
+            channel.stop_event.set()
+        return await process(message, stream_output)
+
+    framework.process_inbound = run
+    if stage == "pending":
+
+        async def follow_up(*, session_id, message, turn):
+            if message.content == "new":
+                started.set()
+                return AdmitDecision("follow_up")
+            return None
+
+        framework.admit_message = follow_up
+    elif stage == "queued":
+        started.set()
+    await manager.on_receive(_message(",quit", kind="command"))
+    await manager.on_receive(_message("new", is_active=True))
+    await asyncio.wait_for(manager.listen_and_run(), timeout=2)
+
+    assert [message.content for message, _ in framework.process_calls] == [",quit", "new"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("debounce", [True, False])
+async def test_quit_preserves_later_messages_from_another_raw_id(load_config, debounce: bool) -> None:
+    load_config("debounce_seconds: 0")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=debounce)})
+    framework.resolved_sessions = {"telegram:a": "shared", "telegram:b": "shared"}
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    seen: list[str] = []
+
+    async def run(message: ChannelMessage, stream_output: bool = False):
+        if message.kind == "command":
+            await manager.quit(message.session_id)
+        else:
+            seen.append(message.content)
+        return SimpleNamespace(state={})
+
+    async def dispatch(batch: MessageBatch) -> None:
+        await manager._dispatch(batch)
+        await asyncio.gather(*(task for c in manager._session_controllers.values() for task in c.active_tasks))
+
+    framework.process_inbound = run
+    for raw_id in ("telegram:a", "telegram:b"):
+        await manager.on_receive(_message("warmup", session_id=raw_id, is_active=True))
+        await dispatch(await asyncio.wait_for(manager._messages.get(), timeout=1))
+
+    await manager.on_receive(_message("old", session_id="telegram:b", is_active=True))
+    old = None if debounce else manager._messages.get_nowait()
+    await manager.on_receive(_message(",quit", session_id="telegram:a", kind="command"))
+    await manager.on_receive(_message("new", session_id="telegram:b", is_active=True))
+    command = manager._messages.get_nowait()
+    if old is None:
+        old = await asyncio.wait_for(manager._messages.get(), timeout=1)
+    new = await asyncio.wait_for(manager._messages.get(), timeout=1)
+
+    for batch in (command, old, new):
+        await dispatch(batch)
+    assert seen == ["warmup", "warmup", "new"]
+
+
+@pytest.mark.asyncio
+async def test_quit_cancels_earlier_turn_and_preserves_later_buffer(load_config) -> None:
+    load_config("debounce_seconds: 0")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=True)})
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    started = asyncio.Event()
+
+    async def run(message: ChannelMessage, stream_output: bool = False):
+        if message.kind == "command":
+            await manager.quit(message.session_id)
+        else:
+            started.set()
+            await asyncio.Event().wait()
+        return SimpleNamespace(state={})
+
+    framework.process_inbound = run
+    await manager.on_receive(_message("running", is_active=True))
+    handler = manager._session_handlers["telegram:chat"]
+    await manager._dispatch(await asyncio.wait_for(manager._messages.get(), timeout=1))
+    await asyncio.wait_for(started.wait(), timeout=1)
+    controller = manager._controller("telegram:chat")
+    (running,) = controller.active_tasks
+    handler.debounce_seconds = 60
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message(",quit", kind="command"))
+    handler.debounce_seconds = 0
+    await manager.on_receive(_message("new", is_active=True))
+    await manager._dispatch(manager._messages.get_nowait())
+    (command,) = controller.active_tasks - {running}
+    await asyncio.wait_for(command, timeout=1)
+
+    assert running.cancelled()
+    batch = await asyncio.wait_for(manager._messages.get(), timeout=1)
+    assert batch.take().content == "new"
+    assert manager._messages.empty()
+
+
+@pytest.mark.asyncio
+async def test_ordinary_command_separates_batches_without_discarding_them() -> None:
+    ready: asyncio.Queue[MessageBatch] = asyncio.Queue()
+    handler = BufferedMessageHandler(ready.put_nowait, active_time_window=10, max_wait_seconds=10, debounce_seconds=0)
+    await handler(_message("first", is_active=True))
+    await handler(_message(",help", kind="command"))
+    await handler(_message("second", is_active=True))
+    batches = [await asyncio.wait_for(ready.get(), timeout=1) for _ in range(3)]
+    assert [batch.take().content for batch in batches] == [",help", "first", "second"]
+
+
+@pytest.mark.asyncio
+async def test_old_notification_cannot_take_a_later_batch(load_config) -> None:
+    load_config("debounce_seconds: 0")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=True)})
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    await manager.on_receive(_message("old", is_active=True))
+    await manager.on_receive(_message(",quit", kind="command"))
+    command = manager._messages.get_nowait()
+    old = await asyncio.wait_for(manager._messages.get(), timeout=1)
+    await manager.on_receive(_message("new", is_active=True))
+    new = await asyncio.wait_for(manager._messages.get(), timeout=1)
+
+    command.owner.clear(before=command)
+
+    assert old.take() is None
+    assert new.take().content == "new"
+    assert new.take() is None
+
+
+@pytest.mark.asyncio
+async def test_shutdown_discards_debounce_buffers(load_config) -> None:
+    load_config("debounce_seconds: 60")
+    framework = FakeFramework({"telegram": FakeChannel("telegram", needs_debounce=True)})
+    manager = ChannelManager(framework, enabled_channels=["telegram"])
+    await manager.on_receive(_message("old", is_active=True))
+    timer = manager._session_handlers["telegram:chat"]._open.timer
+
+    await manager.shutdown()
+    await asyncio.sleep(0)
+
+    assert timer.cancelled()
+    assert not manager._session_handlers
 
 
 @pytest.mark.asyncio
@@ -2126,54 +2327,28 @@ async def test_cli_model_command_completes_available_or_typed_provider_models() 
 
 
 @pytest.mark.asyncio
-async def test_buffered_handler_recovers_if_processing_task_is_cancelled_or_fails() -> None:
-    handled: list[str] = []
-    received = asyncio.Event()
-
-    async def receive(message: ChannelMessage) -> None:
-        handled.append(message.content)
-        received.set()
-
-    handler = BufferedMessageHandler(receive, active_time_window=10, max_wait_seconds=10, debounce_seconds=0.05)
+@pytest.mark.parametrize("failure", ["cancel", "merge_error"])
+async def test_buffered_handler_retries_unflushed_messages(monkeypatch: pytest.MonkeyPatch, failure: str) -> None:
+    ready: asyncio.Queue[MessageBatch] = asyncio.Queue()
+    handler = BufferedMessageHandler(ready.put_nowait, active_time_window=10, max_wait_seconds=10, debounce_seconds=0)
     await handler(_message("first", is_active=True))
-    assert handler._in_processing is not None
+    batch = handler._open
+    assert batch is not None and batch.timer is not None
+    batch.timer.cancel()
+    if failure == "merge_error":
 
-    handler._in_processing.cancel()
-    with contextlib.suppress(asyncio.CancelledError):
-        await handler._in_processing
-    assert handler._in_processing is None
+        def fail(messages: list[ChannelMessage]) -> ChannelMessage:
+            raise RuntimeError("boom")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(ChannelMessage, "from_batch", fail)
+            with pytest.raises(RuntimeError, match="boom"):
+                handler._flush(batch)
 
     await handler(_message("second", is_active=True))
-    await asyncio.wait_for(received.wait(), timeout=1)
-    assert handled == ["first\nsecond"]
-
-
-@pytest.mark.asyncio
-async def test_buffered_handler_recovers_after_batch_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    handled: list[str] = []
-    received = asyncio.Event()
-
-    async def receive(message: ChannelMessage) -> None:
-        handled.append(message.content)
-        received.set()
-
-    handler = BufferedMessageHandler(receive, active_time_window=10, max_wait_seconds=10, debounce_seconds=0.01)
-    original_from_batch = ChannelMessage.from_batch
-
-    def fail_once(messages: list[ChannelMessage]) -> ChannelMessage:
-        monkeypatch.setattr(ChannelMessage, "from_batch", original_from_batch)
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(ChannelMessage, "from_batch", fail_once)
-    await handler(_message("bad", is_active=True))
-    assert handler._in_processing is not None
-    with pytest.raises(RuntimeError, match="boom"):
-        await handler._in_processing
-    assert handler._in_processing is None
-
-    await handler(_message("ok", is_active=True))
-    await asyncio.wait_for(received.wait(), timeout=1)
-    assert handled == ["bad\nok"]
+    delivered = await asyncio.wait_for(ready.get(), timeout=1)
+    assert delivered.take().content == "first\nsecond"
+    assert ready.empty()
 
 
 @pytest.mark.asyncio
