@@ -258,7 +258,7 @@ Defined in `src/bub/builtin/spill.py` (under `spill:` in YAML):
 | `BUB_SPILL_PREVIEW_CHARS` | `4000` | `preview_chars` | Maximum output characters in the preview, capped at `threshold × 4` (`0` shows only the omission marker) |
 | `BUB_SPILL_PREVIEW_TAIL_RATIO` | `0.67` | `preview_tail_ratio` | Share of the preview budget for trailing output (`0` for head only, `1` for tail only) |
 
-When a tool output exceeds this threshold and `spill.read` is available, the full text is written to the `spill` sidecar and the model receives a head and tail preview (whole lines when possible) and a handle (`spill.read` outputs are not spilled again).
+When a tool output reaches this threshold and `spill.read` is available, the full text is written to the `spill` sidecar and the model receives a head and tail preview (whole lines when possible) and a handle (`spill.read` outputs are not spilled again). Oversized error details are also spilled, but the error kind and message stay inline.
 
 ## Third-party login variables {#login-env}
 

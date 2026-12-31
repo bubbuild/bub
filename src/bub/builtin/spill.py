@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
+import weakref
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
@@ -23,6 +25,7 @@ MAX_READ_CHUNKS = 4
 PREVIEW_CHARS = 4000
 PREVIEW_TAIL_RATIO = 0.67
 SPILL_SIDECAR_NAME = "spill"
+_SPILL_LOCKS: weakref.WeakValueDictionary[tuple[int, str], asyncio.Lock] = weakref.WeakValueDictionary()
 
 
 @config(name="spill")
@@ -47,6 +50,10 @@ class SpillSettings(Settings):
         le=1.0,
         description="Share of the inline spill preview budget allocated to trailing output.",
     )
+
+    @property
+    def threshold_chars(self) -> int:
+        return self.threshold * 4
 
 
 def _chunk_anchor(handle: str, index: int) -> str:
@@ -152,43 +159,45 @@ class SpillStore:
             logger.warning("spill write event failed run_id={} error={}", run_id, exc)
 
     async def spill_tool_result(self, tape: Tape, result: str, *, tool: str, run_id: str) -> str:
-        threshold = self.settings.threshold
-        if threshold <= 0 or tool in {SPILL_READ_TOOL_NAME, SPILL_READ_MODEL_NAME} or len(result) < threshold * 4:
+        threshold = self.settings.threshold_chars
+        if threshold <= 0 or tool in {SPILL_READ_TOOL_NAME, SPILL_READ_MODEL_NAME} or len(result) < threshold:
             return result
 
         handle = uuid.uuid4().hex
         encoded = result.encode("utf-8")
         encoded_bytes = len(encoded)
         line_count = _line_count(result)
-        effective_preview = min(self.settings.preview_chars, threshold * 4)
+        effective_preview = min(self.settings.preview_chars, threshold)
         preview = _preview(result, max_chars=effective_preview, tail_ratio=self.settings.preview_tail_ratio)
         chunk_count = 0
         spill_tape = tape.sidecar_tape_name(self.name)
+        lock = _SPILL_LOCKS.setdefault((id(tape.store), spill_tape), asyncio.Lock())
         try:
-            for index, chunk in enumerate(_utf8_chunks(encoded)):
-                await tape.store.append(spill_tape, TapeEntry.anchor(_chunk_anchor(handle, index)))
+            async with lock:
+                for index, chunk in enumerate(_utf8_chunks(encoded)):
+                    await tape.store.append(spill_tape, TapeEntry.anchor(_chunk_anchor(handle, index)))
+                    await tape.store.append(
+                        spill_tape,
+                        TapeEntry.tool_result([chunk], spill_handle=handle, spill_chunk=index),
+                    )
+                    chunk_count = index + 1
+                await tape.store.append(spill_tape, TapeEntry.anchor(_manifest_anchor(handle)))
                 await tape.store.append(
                     spill_tape,
-                    TapeEntry.tool_result([chunk], spill_handle=handle, spill_chunk=index),
+                    TapeEntry.event(
+                        "spill.manifest",
+                        {
+                            "handle": handle,
+                            "chunks": chunk_count,
+                            "bytes": encoded_bytes,
+                            "chars": len(result),
+                            "lines": line_count,
+                            "tool": tool,
+                        },
+                        spill_handle=handle,
+                        run_id=run_id,
+                    ),
                 )
-                chunk_count = index + 1
-            await tape.store.append(spill_tape, TapeEntry.anchor(_manifest_anchor(handle)))
-            await tape.store.append(
-                spill_tape,
-                TapeEntry.event(
-                    "spill.manifest",
-                    {
-                        "handle": handle,
-                        "chunks": chunk_count,
-                        "bytes": encoded_bytes,
-                        "chars": len(result),
-                        "lines": line_count,
-                        "tool": tool,
-                    },
-                    spill_handle=handle,
-                    run_id=run_id,
-                ),
-            )
         except Exception as exc:
             logger.warning("tool result spill failed tool={} error={}", tool, exc)
             await self._record_write(

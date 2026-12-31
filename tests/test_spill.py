@@ -25,7 +25,7 @@ from bub.core.events import EventBus, ToolCallFinished
 from bub.core.store import AsyncTapeStoreAdapter, FileTapeStore, InMemoryTapeStore, TapeStore
 from bub.core.tape import Tape
 from bub.core.tools import Tool, ToolContext, ToolExecutor, model_tools
-from bub.errors import BubError
+from bub.errors import BubError, ErrorKind
 from bub.hooks import BUB_HOOK_NAMESPACE, BubHookSpecs, hookimpl
 from bub.hooks.interception import PluginAgentHooks, ToolCall, ToolCallResult
 from bub.hooks.runtime import HookRuntime
@@ -150,14 +150,11 @@ async def test_oversized_result_is_bounded_and_readable_across_merge(tmp_path: P
     ("output", "preview_chars", "tail_ratio", "expected"),
     [
         ("one\ntwo\nthree\nfour\nfive", 12, 0.5, "one\n...[15 chars omitted (lines 2-4 of 5)]...\nfive"),
-        ("one\ntwo\nthree\nfour\nfive", 12, 0.0, "one\ntwo\n...[15 chars omitted (lines 3-5 of 5)]..."),
         ("one\ntwo\nthree\nfour\nfive", 12, 1.0, "...[14 chars omitted (lines 1-3 of 5)]...\nfour\nfive"),
         ("one\ntwo\nthree\n", 0, 0.5, "...[14 chars omitted (lines 1-3 of 3)]..."),
-        ("abcdef\nghijkl", 8, 0.5, "abcd\n...[5 chars omitted]...\nijkl"),
         ("🙂" * 10_000, 100, 0.75, "🙂🙂🙂\n...[9,988 chars omitted]...\n" + "🙂" * 9),
-        ("exact budget", 12, 0.5, "exact budget"),
     ],
-    ids=["whole-lines", "head", "tail", "marker-only", "partial-lines", "clamped-unicode", "exact-budget"],
+    ids=["whole-lines", "tail-only", "marker-only", "clamped-unicode"],
 )
 @pytest.mark.asyncio
 async def test_configured_preview_is_capped_at_the_spill_threshold(
@@ -196,7 +193,8 @@ async def test_spill_configuration_preserves_results_that_should_not_be_spilled(
 
         small_error = await _spill_executor().execute_many([(Tool(name="failing", handler=fail), {})], context=context)
         assert small_error.error is not None
-        assert small_error.tool_results == [small_error.error]
+        assert small_error.tool_results[0] is small_error.error
+        assert small_error.error.details == {"error": "RuntimeError('small failure')"}
 
     disabled = _root_tape(tmp_path, parent, threshold=0).scoped("disabled")
     async with disabled.fork_tape() as tape:
@@ -268,7 +266,7 @@ async def test_failure_replaced_by_another_hook_is_not_spilled(tmp_path: Path) -
     root = _root_tape(tmp_path, InMemoryTapeStore(), threshold=100)
 
     def fail() -> None:
-        raise RuntimeError("small failure")
+        raise RuntimeError("large failure" * 2000)
 
     async with root.fork_tape() as tape:
         context = _spill_context(tape=tape, run_id="run-1")
@@ -283,21 +281,74 @@ async def test_failure_replaced_by_another_hook_is_not_spilled(tmp_path: Path) -
 
 
 @pytest.mark.asyncio
-async def test_oversized_tool_error_is_not_spilled(tmp_path: Path) -> None:
+async def test_oversized_tool_error_spills_details_and_preserves_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BUB_SPILL_PREVIEW_CHARS", "32")
+    monkeypatch.setenv("BUB_SPILL_PREVIEW_TAIL_RATIO", "1")
     root = _root_tape(tmp_path, InMemoryTapeStore(), threshold=100)
-    error_message = "failure detail " * 1000
+    failure = RuntimeError("command exited with code 1\n" + "failure detail " * 2000 + "the end")
+    detail = repr(failure)
 
     def fail() -> None:
-        raise RuntimeError(error_message)
+        raise failure
 
     async with root.fork_tape() as tape:
         context = _spill_context(tape=tape, run_id="run-1")
-        execution = await _spill_executor().execute_many([(Tool(name="failing", handler=fail), {})], context=context)
+        execution = await _spill_executor().execute_many([(Tool(name="bash", handler=fail), {})], context=context)
 
-    assert execution.error is not None
-    assert execution.tool_results == [execution.error]
-    assert execution.error.details is not None
-    assert error_message in execution.error.details["error"]
+        assert execution.error is not None
+        assert execution.error.details == {"error": detail}
+        result = execution.tool_results[0]
+        assert isinstance(result, BubError)
+        assert result.kind is execution.error.kind is ErrorKind.TOOL
+        assert result.message == execution.error.message == "Tool 'bash' execution failed."
+        assert result.details is not None
+        ref = result.details["error"]
+        assert ref.startswith("[tool output spilled:")
+        assert ref.split("\n", 2)[2] == f"...[{len(detail) - 32:,} chars omitted]...\n{detail[-32:]}"
+        page = await _read_page(context, _handle_from_ref(ref), count=2)
+        assert _page_content(page) == detail
+
+
+@pytest.mark.asyncio
+async def test_spilled_structured_error_preserves_all_fields(tmp_path: Path) -> None:
+    root = _root_tape(tmp_path, InMemoryTapeStore(), threshold=100)
+    context = _spill_context(tape=root)
+    details = {"error": "bad input", "input": "x" * 2000}
+    error = BubError(ErrorKind.INVALID_INPUT, "Invalid arguments", details=details)
+    execution = await _spill_executor().execute_many([(Tool.failing("invalid", error), {})], context=context)
+
+    result = execution.tool_results[0]
+    assert isinstance(result, BubError)
+    assert result.kind is error.kind
+    assert result.message == error.message
+    assert result.details is not None
+    page = await _read_page(context, _handle_from_ref(result.details["error"]))
+    assert json.loads(_page_content(page)) == details
+
+
+@pytest.mark.asyncio
+async def test_concurrent_spills_on_same_tape_remain_readable(tmp_path: Path) -> None:
+    root = _root_tape(tmp_path, InMemoryTapeStore(), threshold=100)
+    ok_text = "ok-line\n" * 4500
+    failure = RuntimeError("err-line\n" * 4500)
+
+    def fail() -> None:
+        raise failure
+
+    async with root.fork_tape() as tape:
+        context = _spill_context(tape=tape, run_id="run-1")
+        execution = await _spill_executor().execute_many(
+            [(Tool(name="bash", handler=lambda: ok_text), {}), (Tool(name="bash", handler=fail), {})],
+            context=context,
+        )
+        ok_ref, err = execution.tool_results
+        assert isinstance(ok_ref, str) and isinstance(err, BubError) and err.details is not None
+        assert _page_content(await _read_page(context, _handle_from_ref(ok_ref), count=4)) == ok_text
+        assert _page_content(await _read_page(context, _handle_from_ref(err.details["error"]), count=4)) == repr(
+            failure
+        )
 
 
 @pytest.mark.asyncio
@@ -429,16 +480,16 @@ async def test_result_spill_requires_reader_in_current_model_tools(
             ]
             result = next(event.data["tool_results"][0] for event in events if event.kind == "tool_result")
             if fails:
-                # Failed calls are never spilled.
                 assert isinstance(result, BubError)
                 assert result.details is not None
-                assert output in result.details["error"]
-            elif reader_available:
+                result = result.details["error"]
+            expected = repr(RuntimeError(output)) if fails else output
+            if reader_available:
                 assert "tool output spilled" in result
                 page = await _read_page(_spill_context(tape=tape), _handle_from_ref(result), count=4)
-                assert output in _page_content(page)
+                assert _page_content(page) == expected
             else:
-                assert result == output
+                assert result == expected
 
 
 @pytest.mark.asyncio

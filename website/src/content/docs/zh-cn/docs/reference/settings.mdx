@@ -258,7 +258,7 @@ providers:
 | `BUB_SPILL_PREVIEW_CHARS` | `4000` | `preview_chars` | 预览最多保留的原文字符数，上限为 `threshold × 4`（设为 `0` 时仅显示省略提示） |
 | `BUB_SPILL_PREVIEW_TAIL_RATIO` | `0.67` | `preview_tail_ratio` | 预览中分配给末尾内容的比例（`0` 仅保留开头，`1` 仅保留末尾） |
 
-当工具返回文本超过阈值且当前可用工具包含 `spill.read` 时，完整输出会写入 `spill` Sidecar，主对话仅保留尽量按行截取的首尾预览与读取句柄（`spill.read` 自身的输出不会再次转存）。
+当工具返回文本达到阈值且当前可用工具包含 `spill.read` 时，完整输出会写入 `spill` Sidecar，主对话仅保留尽量按行截取的首尾预览与读取句柄（`spill.read` 自身的输出不会再次转存）。工具调用失败时，过长的错误详情也会转存，但错误类型和消息仍保留在主对话中。
 
 ## 第三方登录变量 {#login-env}
 

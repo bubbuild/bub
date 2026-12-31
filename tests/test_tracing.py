@@ -18,6 +18,7 @@ from bub.core.context import default_tape_context
 from bub.core.store import AsyncTapeStoreAdapter, InMemoryTapeStore
 from bub.core.tape import Tape, session_tape_name
 from bub.core.tools import Tool, ToolContext, ToolExecutor
+from bub.errors import BubError, ErrorKind
 from bub.framework import BubFramework
 from bub.hooks import hookimpl
 from bub.hooks.interception import LLMCallDecision, ToolCallDecision, ToolCallResult
@@ -267,8 +268,11 @@ async def test_llm_short_circuit_has_no_phantom_model_span(spans: Any, agent: Bu
     assert [s.name for s in spans.get_finished_spans()] == ["invoke_agent bub"]
 
 
+@pytest.mark.parametrize("replacement", ["bounded failure", BubError(ErrorKind.TOOL, "denied", {"error": "bounded"})])
 @pytest.mark.asyncio
-async def test_failed_tool_records_effective_result_and_original_failure(spans: Any, agent: BubAgent) -> None:
+async def test_failed_tool_records_effective_result_and_original_failure(
+    spans: Any, agent: BubAgent, replacement: str | BubError
+) -> None:
     class Policy:
         @hookimpl(tryfirst=True)
         def before_tool_call(self) -> ToolCallDecision:
@@ -276,7 +280,7 @@ async def test_failed_tool_records_effective_result_and_original_failure(spans: 
 
         @hookimpl
         def after_tool_call(self, result: ToolCallResult) -> None:
-            result.result = "bounded failure"
+            result.result = replacement
 
     agent.framework.plugin_manager.register(Policy())
     execution = await ToolExecutor(agent.framework.get_agent_hooks().subscribe()).execute_many(
@@ -287,7 +291,12 @@ async def test_failed_tool_records_effective_result_and_original_failure(spans: 
     assert execution.error is not None
     (span,) = spans.get_finished_spans()
     assert span.status.status_code.name == "ERROR"
-    assert span.attributes["gen_ai.tool.call.result"] == "bounded failure"
+    output = span.attributes["gen_ai.tool.call.result"]
+    if isinstance(replacement, BubError):
+        assert execution.tool_results[0] is replacement
+        assert json.loads(output) == replacement.as_dict()
+    else:
+        assert output == replacement
     assert span.attributes["gen_ai.tool.call.id"] == "denied-1"
 
 
