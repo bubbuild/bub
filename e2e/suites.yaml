@@ -1,6 +1,6 @@
 default_model: "deepseek:deepseek-flash"
 bub_acp_server_repo: "https://github.com/bubbuild/bub-contrib.git"
-bub_acp_server_rev: "1094f32b9f0bc05d10b8f43e0e58cdbc08175fc4"
+bub_acp_server_rev: "main"
 bub_acp_server_subdir: "packages/bub-acp-server"
 cases:
   # Default caps (seconds): agent 300, verifier 180, agent setup 240.
