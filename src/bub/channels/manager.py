@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import contextvars
 import functools
+from collections import deque
 from collections.abc import AsyncIterable, Collection, Iterable
 from itertools import count
 
@@ -114,7 +115,6 @@ class ChannelManager:
         self._session_handlers: dict[str, BufferedMessageHandler] = {}
         self._resolved_sessions: dict[str, str] = {}
         self._running: dict[asyncio.Task, MessageBatch] = {}
-        self._pending: dict[int, MessageBatch] = {}
 
     async def on_receive(self, message: ChannelMessage) -> None:
         channel = message.channel
@@ -211,13 +211,9 @@ class ChannelManager:
         controller = self._session_controllers.get(session_id)
         if controller is None:
             return
-        for _ in range(len(controller.pending_queue)):
-            message = controller.pending_queue.popleft()
-            batch = self._pending.get(id(message))
-            if batch is not None and batch.live:
-                controller.add_pending(message)
-            else:
-                self._pending.pop(id(message), None)
+        controller.pending_queue = deque(
+            item for item in controller.pending_queue if isinstance(item, MessageBatch) and item.live
+        )
         tasks = {task for task in controller.active_tasks if task not in self._running or not self._running[task].live}
         cancelled_count = 0
         for task in tasks:
@@ -298,13 +294,9 @@ class ChannelManager:
         self._notify_work(outcome)
 
     async def _dispatch(self, batch: MessageBatch) -> None:
-        message = batch.take()
-        if message is None:
-            return
-        if await self._admit_message(message, batch):
-            self._schedule_message(message, batch)
-        elif id(message) not in self._pending:
-            batch.release()
+        message = batch.message
+        if message is not None and await self._admit_message(message, batch):
+            self._schedule_message(batch)
 
     async def _admit_message(self, message: ChannelMessage, batch: MessageBatch | None = None) -> bool:
         raw_id = message.session_id
@@ -362,46 +354,37 @@ class ChannelManager:
             )
             return False
         if action in {"follow_up", "steer"}:
-            return self._queue_pending(controller, message, decision.reason, batch)
+            if not controller.active():
+                return True
+            controller.add_pending(batch or message)
+            logger.info(
+                "channel.manager admission follow_up session_id={} pending_count={} reason={}",
+                message.session_id,
+                len(controller.pending_queue),
+                decision.reason,
+            )
+            return False
         logger.warning("channel.manager admission unknown action={} session_id={}", action, message.session_id)
         return True
 
-    def _queue_pending(
-        self,
-        controller: SessionTurnController,
-        message: ChannelMessage,
-        reason: str | None,
-        batch: MessageBatch | None,
-    ) -> bool:
-        if not controller.active():
-            return True
-        controller.add_pending(message)
-        if batch is not None:
-            self._pending[id(message)] = batch
-        logger.info(
-            "channel.manager admission follow_up session_id={} pending_count={} reason={}",
-            message.session_id,
-            len(controller.pending_queue),
-            reason,
-        )
-        return False
-
-    def _schedule_message(self, message: ChannelMessage, batch: MessageBatch | None = None) -> asyncio.Task:
+    def _schedule_message(self, item: MessageBatch | ChannelMessage) -> None:
+        message = item.take() if isinstance(item, MessageBatch) else item
+        if message is None:
+            return
         controller = self._controller(message.session_id)
         task = asyncio.create_task(self._run_message(message))
         task.add_done_callback(functools.partial(self._on_task_done, message.session_id))
-        if batch is not None:
-            self._running[task] = batch
+        if isinstance(item, MessageBatch):
+            self._running[task] = item
         controller.active_tasks.add(task)
-        return task
 
     def _schedule_pending(self, session_id: str) -> None:
         controller = self._session_controllers.get(session_id)
         if controller is None or controller.active():
             return
-        message = controller.pop_pending()
-        if message is not None:
-            self._schedule_message(message, self._pending.pop(id(message), None))
+        item = controller.pop_pending()
+        if item is not None:
+            self._schedule_message(item)
 
     @staticmethod
     def _admission_state(message: Envelope, session_id: str) -> TurnState:
@@ -490,7 +473,6 @@ class ChannelManager:
             handler.clear()
         self._session_handlers.clear()
         self._resolved_sessions.clear()
-        self._pending.clear()
         count = 0
         for controller in list(self._session_controllers.values()):
             controller.clear_pending()
