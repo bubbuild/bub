@@ -92,7 +92,7 @@ async def _read_page(
 @pytest.mark.asyncio
 async def test_oversized_result_is_bounded_and_readable_across_merge(tmp_path: Path) -> None:
     parent = FileTapeStore(tmp_path / "tapes")
-    root = _root_tape(tmp_path, parent)
+    root = _root_tape(tmp_path, parent, threshold=4096)
     output = ("alpha🙂beta\n" * 5000) + "the-end"
 
     async with root.fork_tape() as tape:
@@ -102,9 +102,16 @@ async def test_oversized_result_is_bounded_and_readable_across_merge(tmp_path: P
 
         ref = execution.tool_results[0]
         assert isinstance(ref, str)
-        assert "tool output spilled" in ref
-        assert len(ref) < 2000
         handle = _handle_from_ref(ref)
+        header, hint, preview = ref.split("\n", 2)
+        assert header == f"[tool output spilled: 70,007 bytes, 5,001 lines in 5 chunks; handle: {handle}]"
+        assert "from_end=True for tail" in hint
+        assert preview == (
+            "alpha🙂beta\n" * 120
+            + "...[51,007 chars omitted (lines 121-4757 of 5001)]...\n"
+            + "alpha🙂beta\n" * 243
+            + "the-end"
+        )
 
         cursor = 0
         restored: list[str] = []
@@ -118,6 +125,7 @@ async def test_oversized_result_is_bounded_and_readable_across_merge(tmp_path: P
         assert "".join(restored) == output
 
         tail = await _read_page(context, handle, from_end=True)
+        assert tail.startswith("[spilled tool result: 70,007 bytes, 5,001 lines, 5 chunks]\n")
         assert _page_content(tail).endswith("the-end")
 
         await tape.record_chat(
@@ -136,6 +144,33 @@ async def test_oversized_result_is_bounded_and_readable_across_merge(tmp_path: P
     persisted_context = _spill_context(tape=root, run_id="run-2")
     persisted = await _read_page(persisted_context, handle)
     assert _page_content(persisted) == restored[0][: len(_page_content(persisted))]
+
+
+@pytest.mark.parametrize(
+    ("output", "preview_chars", "tail_ratio", "expected"),
+    [
+        ("one\ntwo\nthree\nfour\nfive", 12, 0.5, "one\n...[15 chars omitted (lines 2-4 of 5)]...\nfive"),
+        ("one\ntwo\nthree\nfour\nfive", 12, 0.0, "one\ntwo\n...[15 chars omitted (lines 3-5 of 5)]..."),
+        ("one\ntwo\nthree\nfour\nfive", 12, 1.0, "...[14 chars omitted (lines 1-3 of 5)]...\nfour\nfive"),
+        ("one\ntwo\nthree\n", 0, 0.5, "...[14 chars omitted (lines 1-3 of 3)]..."),
+        ("abcdef\nghijkl", 8, 0.5, "abcd\n...[5 chars omitted]...\nijkl"),
+        ("🙂" * 10_000, 100, 0.75, "🙂🙂🙂\n...[9,988 chars omitted]...\n" + "🙂" * 9),
+        ("exact budget", 12, 0.5, "exact budget"),
+    ],
+    ids=["whole-lines", "head", "tail", "marker-only", "partial-lines", "clamped-unicode", "exact-budget"],
+)
+@pytest.mark.asyncio
+async def test_configured_preview_is_capped_at_the_spill_threshold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str, preview_chars: int, tail_ratio: float, expected: str
+) -> None:
+    monkeypatch.setenv("BUB_SPILL_PREVIEW_CHARS", str(preview_chars))
+    monkeypatch.setenv("BUB_SPILL_PREVIEW_TAIL_RATIO", str(tail_ratio))
+    root = _root_tape(tmp_path, InMemoryTapeStore(), threshold=3)
+    execution = await _spill_executor().execute_many(
+        [(Tool(name="large", handler=lambda: output), {})], context=_spill_context(tape=root)
+    )
+
+    assert execution.tool_results[0].split("\n", 2)[2] == expected
 
 
 @pytest.mark.asyncio

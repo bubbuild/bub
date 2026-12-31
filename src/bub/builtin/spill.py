@@ -20,7 +20,8 @@ SPILL_READ_TOOL_NAME = "spill.read"
 SPILL_READ_MODEL_NAME = SPILL_READ_TOOL_NAME.replace(".", "_")
 SPILL_CHUNK_BYTES = 16_384
 MAX_READ_CHUNKS = 4
-PREVIEW_CHARS = 600
+PREVIEW_CHARS = 4000
+PREVIEW_TAIL_RATIO = 0.67
 SPILL_SIDECAR_NAME = "spill"
 
 
@@ -34,6 +35,17 @@ class SpillSettings(Settings):
         default=4096,
         ge=0,
         description="Estimated tokens (4 chars each) above which rendered tool results move to the spill sidecar.",
+    )
+    preview_chars: int = Field(
+        default=PREVIEW_CHARS,
+        ge=0,
+        description="Maximum inline preview characters included when a tool result is spilled.",
+    )
+    preview_tail_ratio: float = Field(
+        default=PREVIEW_TAIL_RATIO,
+        ge=0.0,
+        le=1.0,
+        description="Share of the inline spill preview budget allocated to trailing output.",
     )
 
 
@@ -55,13 +67,34 @@ def _utf8_chunks(encoded: bytes, chunk_bytes: int = SPILL_CHUNK_BYTES) -> Iterat
         start = end
 
 
-def _preview(text: str) -> str:
-    if len(text) <= PREVIEW_CHARS:
+def _line_count(text: str) -> int:
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def _preview(text: str, *, max_chars: int = PREVIEW_CHARS, tail_ratio: float = PREVIEW_TAIL_RATIO) -> str:
+    if len(text) <= max_chars:
         return text
-    head = PREVIEW_CHARS // 2
-    tail = PREVIEW_CHARS - head
-    omitted = len(text) - PREVIEW_CHARS
-    return f"{text[:head]}\n...[{omitted:,} chars omitted]...\n{text[-tail:]}"
+
+    tail_budget = int(max_chars * tail_ratio)
+    head_budget = max_chars - tail_budget
+    # Keep whole lines where possible, falling back to character cuts for long lines.
+    head_cut = text.rfind("\n", 0, head_budget) + 1 or head_budget
+    tail_start = max(head_cut, len(text) - tail_budget)
+    # Accept an exact boundary, but never snap past the final line.
+    newline = text.find("\n", tail_start - 1, len(text) - 1)
+    if newline != -1:
+        tail_start = newline + 1
+    head, tail = text[:head_cut], text[tail_start:]
+
+    total_lines = _line_count(text)
+    omit_start = _line_count(head) + 1
+    omit_end = total_lines - _line_count(tail)
+    omitted = f"{tail_start - head_cut:,} chars omitted"
+    if total_lines > 1 and omit_start <= omit_end:
+        omitted += f" (lines {omit_start}-{omit_end} of {total_lines})"
+    if head and not head.endswith("\n"):
+        head += "\n"
+    return f"{head}...[{omitted}]..." + (f"\n{tail}" if tail else "")
 
 
 @dataclass(frozen=True)
@@ -126,6 +159,9 @@ class SpillStore:
         handle = uuid.uuid4().hex
         encoded = result.encode("utf-8")
         encoded_bytes = len(encoded)
+        line_count = _line_count(result)
+        effective_preview = min(self.settings.preview_chars, threshold * 4)
+        preview = _preview(result, max_chars=effective_preview, tail_ratio=self.settings.preview_tail_ratio)
         chunk_count = 0
         spill_tape = tape.sidecar_tape_name(self.name)
         try:
@@ -146,7 +182,7 @@ class SpillStore:
                         "chunks": chunk_count,
                         "bytes": encoded_bytes,
                         "chars": len(result),
-                        "lines": result.count("\n") + 1,
+                        "lines": line_count,
                         "tool": tool,
                     },
                     spill_handle=handle,
@@ -166,7 +202,7 @@ class SpillStore:
                 },
                 run_id=run_id,
             )
-            return f"[tool output truncated: {encoded_bytes:,} bytes; spill storage failed]\n{_preview(result)}"
+            return f"[tool output truncated: {encoded_bytes:,} bytes; spill storage failed]\n{preview}"
 
         await self._record_write(
             tape,
@@ -181,9 +217,11 @@ class SpillStore:
         )
 
         return (
-            f"[tool output spilled: {encoded_bytes:,} bytes in {chunk_count:,} chunks; handle: {handle}]\n"
-            f"[read with: {SPILL_READ_MODEL_NAME}(handle={handle!r}, cursor=0, count=1, from_end=False)]\n"
-            f"{_preview(result)}"
+            f"[tool output spilled: {encoded_bytes:,} bytes, {line_count:,} lines in {chunk_count:,} chunks; "
+            f"handle: {handle}]\n"
+            f"[read with: {SPILL_READ_MODEL_NAME}(handle={handle!r}, cursor=0, count=1, from_end=False) "
+            "or from_end=True for tail]\n"
+            f"{preview}"
         )
 
     async def manifest(self, tape: Tape, handle: str) -> SpillManifest | None:
@@ -295,7 +333,8 @@ async def spill_read(
 
     shown = f"{page.start}-{page.stop - 1}" if page.stop > page.start else "none"
     return (
-        f"[spilled tool result: {page.manifest.bytes:,} bytes, {page.manifest.chunks:,} chunks]\n"
+        f"[spilled tool result: {page.manifest.bytes:,} bytes, {page.manifest.lines:,} lines, "
+        f"{page.manifest.chunks:,} chunks]\n"
         f"chunks: {shown}\n"
         f"next_cursor: {page.next_cursor}\n"
         f"complete: {str(page.complete).lower()}\n"

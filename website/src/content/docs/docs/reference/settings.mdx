@@ -57,6 +57,8 @@ Every YAML setting has a corresponding environment variable (all `BUB_*` variabl
 | `BUB_ACTIVE_TIME_WINDOW` | `60.0` | `active_time_window` | [ChannelSettings](#channel-settings) |
 | `BUB_STREAM_OUTPUT` | `false` | `stream_output` | [ChannelSettings](#channel-settings) |
 | `BUB_SPILL_THRESHOLD` | `4096` | `spill.threshold` | [SpillSettings](#spill-settings) |
+| `BUB_SPILL_PREVIEW_CHARS` | `4000` | `spill.preview_chars` | [SpillSettings](#spill-settings) |
+| `BUB_SPILL_PREVIEW_TAIL_RATIO` | `0.67` | `spill.preview_tail_ratio` | [SpillSettings](#spill-settings) |
 | `BUB_TELEGRAM_TOKEN` | `""` | `telegram.token` | [TelegramSettings](#telegram-settings) |
 | `BUB_TELEGRAM_ALLOW_USERS` | unset | `telegram.allow_users` | [TelegramSettings](#telegram-settings) |
 | `BUB_TELEGRAM_ALLOW_CHATS` | unset | `telegram.allow_chats` | [TelegramSettings](#telegram-settings) |
@@ -253,8 +255,10 @@ Defined in `src/bub/builtin/spill.py` (under `spill:` in YAML):
 | Environment variable | Default | YAML key | Description |
 | --- | --- | --- | --- |
 | `BUB_SPILL_THRESHOLD` | `4096` | `threshold` | Estimated token threshold (4 chars ≈ 1 token) for spilling large tool outputs (`0` disables new spills; must be `>= 0`) |
+| `BUB_SPILL_PREVIEW_CHARS` | `4000` | `preview_chars` | Maximum output characters in the preview, capped at `threshold × 4` (`0` shows only the omission marker) |
+| `BUB_SPILL_PREVIEW_TAIL_RATIO` | `0.67` | `preview_tail_ratio` | Share of the preview budget for trailing output (`0` for head only, `1` for tail only) |
 
-When a tool output exceeds this threshold and `spill.read` is available, the full text is written to the `spill` sidecar and the model receives a short preview and handle (`spill.read` outputs are not spilled again).
+When a tool output exceeds this threshold and `spill.read` is available, the full text is written to the `spill` sidecar and the model receives a head and tail preview (whole lines when possible) and a handle (`spill.read` outputs are not spilled again).
 
 ## Third-party login variables {#login-env}
 
@@ -332,6 +336,8 @@ stream_output: false
 
 spill:
   threshold: 4096
+  preview_chars: 4000
+  preview_tail_ratio: 0.67
 
 telegram:
   token: "your-telegram-bot-token"

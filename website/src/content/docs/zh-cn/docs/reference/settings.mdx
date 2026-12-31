@@ -57,6 +57,8 @@ description: Bub 应用层配置项完整参考：查阅所有 BUB_* 环境变�
 | `BUB_ACTIVE_TIME_WINDOW` | `60.0` | `active_time_window` | [ChannelSettings](#channel-settings) |
 | `BUB_STREAM_OUTPUT` | `false` | `stream_output` | [ChannelSettings](#channel-settings) |
 | `BUB_SPILL_THRESHOLD` | `4096` | `spill.threshold` | [SpillSettings](#spill-settings) |
+| `BUB_SPILL_PREVIEW_CHARS` | `4000` | `spill.preview_chars` | [SpillSettings](#spill-settings) |
+| `BUB_SPILL_PREVIEW_TAIL_RATIO` | `0.67` | `spill.preview_tail_ratio` | [SpillSettings](#spill-settings) |
 | `BUB_TELEGRAM_TOKEN` | `""` | `telegram.token` | [TelegramSettings](#telegram-settings) |
 | `BUB_TELEGRAM_ALLOW_USERS` | 未设置 | `telegram.allow_users` | [TelegramSettings](#telegram-settings) |
 | `BUB_TELEGRAM_ALLOW_CHATS` | 未设置 | `telegram.allow_chats` | [TelegramSettings](#telegram-settings) |
@@ -253,8 +255,10 @@ providers:
 | 环境变量 | 默认值 | YAML 键 | 说明 |
 | --- | --- | --- | --- |
 | `BUB_SPILL_THRESHOLD` | `4096` | `threshold` | 触发大输出转存的估算 Token 阈值（按 4 字符 ≈ 1 Token 换算；设为 `0` 时关闭新转存，不能为负数） |
+| `BUB_SPILL_PREVIEW_CHARS` | `4000` | `preview_chars` | 预览最多保留的原文字符数，上限为 `threshold × 4`（设为 `0` 时仅显示省略提示） |
+| `BUB_SPILL_PREVIEW_TAIL_RATIO` | `0.67` | `preview_tail_ratio` | 预览中分配给末尾内容的比例（`0` 仅保留开头，`1` 仅保留末尾） |
 
-当工具返回文本超过阈值且当前可用工具包含 `spill.read` 时，完整输出会写入 `spill` Sidecar，主对话仅保留开头预览与读取句柄（`spill.read` 自身的输出不会再次转存）。
+当工具返回文本超过阈值且当前可用工具包含 `spill.read` 时，完整输出会写入 `spill` Sidecar，主对话仅保留尽量按行截取的首尾预览与读取句柄（`spill.read` 自身的输出不会再次转存）。
 
 ## 第三方登录变量 {#login-env}
 
@@ -332,6 +336,8 @@ stream_output: false
 
 spill:
   threshold: 4096
+  preview_chars: 4000
+  preview_tail_ratio: 0.67
 
 telegram:
   token: "your-telegram-bot-token"
