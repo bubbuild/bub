@@ -320,6 +320,8 @@ class _FailedToolResult:
 def _replaced_error(failure: _FailedToolResult) -> BubError:
     """Keep a failure whose model-facing result a hook replaced (e.g. a spilled error) a ``BubError``."""
     replacement = failure.result
+    if isinstance(replacement, BubError):
+        return replacement
     message = replacement if isinstance(replacement, str) else render_result(replacement)
     return BubError(failure.error.kind, message)
 
@@ -416,15 +418,13 @@ class ToolExecutor:
             try:
                 with span.activate():
                     result = await self._handle_tool_response_async(tool, arguments, context, span=span)
+                    output = result
                     if isinstance(result, _FailedToolResult):
                         span.fail(result.error)
-                        span.set(**{
-                            "gen_ai.tool.call.result": result.error.as_dict()
-                            if result.result is None
-                            else result.result
-                        })
-                    else:
-                        span.set(**{"gen_ai.tool.call.result": result})
+                        output = result.error if result.result is None else result.result
+                        if isinstance(output, BubError):
+                            output = output.as_dict()
+                    span.set(**{"gen_ai.tool.call.result": output})
                     return result
             except BaseException as exc:
                 span.fail(exc)

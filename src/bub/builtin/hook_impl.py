@@ -27,6 +27,7 @@ from bub.core.tape import TapeContext, session_tape_name
 from bub.core.tools import Tool, is_content_result, render_result
 from bub.envelope import Envelope, content_of, field_of
 from bub.environment import Environment
+from bub.errors import BubError
 from bub.framework import BubFramework
 from bub.hooks import hookimpl
 from bub.model_selection import ModelChoice, ModelOptions
@@ -378,13 +379,21 @@ class BuiltinImpl:
         if SPILL_READ_MODEL_NAME not in state.get("_runtime_tool_names", ()):
             return
         spill = tape.get_sidecar(SPILL_SIDECAR_NAME)
-        if not isinstance(spill, SpillStore):
+        if not isinstance(spill, SpillStore) or not spill.settings.threshold:
             return
 
-        # Failed calls keep their error as is.
-        if result.error is not None:
-            return
         tool_result = result.result
+        if result.error is not None:
+            error = result.error
+            if tool_result is not None or not isinstance(error, BubError) or not error.details:
+                return
+            # Avoid JSON-escaping large exception strings, but keep richer detail payloads intact.
+            detail = error.details.get("error")
+            text = detail if isinstance(detail, str) and len(error.details) == 1 else render_result(error.details)
+            bounded = await spill.spill_tool_result(tape, text, tool=call.tool, run_id=call.run_id)
+            if bounded != text:
+                result.result = BubError(error.kind, error.message, details={"error": bounded})
+            return
 
         if is_content_result(tool_result):
             # Bound the text; media stays inline.
