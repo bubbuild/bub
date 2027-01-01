@@ -18,14 +18,14 @@ description: Bub 应用内置工具与会话命令完整参考：查阅进程、
 ### `bash` {#bash}
 
 ```text
-bash(command, cwd=None, timeout_seconds=30, background=False)
+bash(command, cwd=None, timeout_seconds=None, background=False)
 ```
 
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `command` | `str` | 要执行的 Shell 命令 |
 | `cwd` | `str \| None` | 工作目录；相对路径基于当前会话的 `Environment.workspace` 解析 |
-| `timeout_seconds` | `float` | 前台等待秒数（默认 30）；超时未结束时不会报错，而是自动转为后台继续运行并返回 `shell_id` |
+| `timeout_seconds` | `int \| None` | 前台等待秒数（默认读取 `BUB_BASH_TIMEOUT_SECONDS` / `120`）；超时未结束时不会报错，而是自动转为后台继续运行并返回 `shell_id` 及已缓冲输出的尾部快照 |
 | `background` | `bool` | 是否直接在后台启动；设为 `True` 时立即返回 `shell_id` 并忽略 `timeout_seconds` |
 
 前台命令退出码非零时作为工具错误返回（保留已打印输出）；正常退出且无输出时返回 `(no output)`。
@@ -42,7 +42,7 @@ bash.output(shell_id, offset=0, limit=None)
 | `offset` | `int` | 起始**字符偏移量**（非行号，自动限制在 `0` 到当前缓冲总长度之间） |
 | `limit` | `int \| None` | 本次最多读取的字符数 |
 
-返回进程状态 `status`、退出码 `exit_code`（运行中为 `null`）、本次输出 `output` 以及供下次读取使用的 `next_offset`。
+返回进程状态 `status`、退出码 `exit_code`（运行中为 `null`）、字符区间 `range`（`start-end/total`）、下次偏移 `next_offset`、结束标记 `eof` 以及本次输出 `output`。
 
 ### `bash.kill` {#bash-kill}
 

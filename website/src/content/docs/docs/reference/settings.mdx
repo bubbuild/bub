@@ -47,6 +47,7 @@ Every YAML setting has a corresponding environment variable (all `BUB_*` variabl
 | `BUB_MAX_TOKENS` | `16384` | `max_tokens` | [AgentSettings](#agent-settings) |
 | `BUB_SUBAGENT_MAX_CONCURRENCY` | `4` | `subagent_max_concurrency` | [AgentSettings](#agent-settings) |
 | `BUB_SUBAGENT_TIMEOUT_SECONDS` | `null` | `subagent_timeout_seconds` | [AgentSettings](#agent-settings) |
+| `BUB_BASH_TIMEOUT_SECONDS` | `120` | `bash_timeout_seconds` | [AgentSettings](#agent-settings) |
 | `BUB_MODEL_TIMEOUT_SECONDS` | `null` | `model_timeout_seconds` | [AgentSettings](#agent-settings) |
 | `BUB_CLIENT_ARGS` | `{}` | `client_args` | [`client_args`](#client-args) |
 | `BUB_COMPLETION_ARGS` | `{}` | `completion_args` | [`completion_args`](#completion-args) |
@@ -85,6 +86,7 @@ class AgentSettings(Settings):
     max_tokens: int = 16384
     subagent_max_concurrency: int = 4
     subagent_timeout_seconds: int | None = None
+    bash_timeout_seconds: int = 120
     model_timeout_seconds: int | None = None
     client_args: dict[str, Any] = {}
     completion_args: dict[str, Any] = {}
@@ -105,6 +107,7 @@ class AgentSettings(Settings):
 | `BUB_MAX_TOKENS` | `16384` | `max_tokens` | Default max output tokens per model call (omitted for `codex:` models) |
 | `BUB_SUBAGENT_MAX_CONCURRENCY` | `4` | `subagent_max_concurrency` | Maximum concurrent [subagents](/docs/app/subagents/) per process |
 | `BUB_SUBAGENT_TIMEOUT_SECONDS` | `null` | `subagent_timeout_seconds` | Default timeout in seconds for a subagent run (`null` means no limit) |
+| `BUB_BASH_TIMEOUT_SECONDS` | `120` | `bash_timeout_seconds` | Default foreground timeout in seconds for `bash` (positive integer). `timeout_seconds` overrides it per call. Timed-out commands continue in the background. |
 | `BUB_MODEL_TIMEOUT_SECONDS` | `null` | `model_timeout_seconds` | Timeout in seconds for one model call (including streaming) |
 | `BUB_CLIENT_ARGS` | `{}` | `client_args` | Extra kwargs passed to the model client constructor (JSON object) |
 | `BUB_COMPLETION_ARGS` | `{}` | `completion_args` | Extra kwargs passed to each model generation call (JSON object) |
@@ -316,6 +319,7 @@ max_steps: 100
 max_tokens: 16384
 subagent_max_concurrency: 4
 subagent_timeout_seconds: 600
+bash_timeout_seconds: 180
 model_timeout_seconds: 120
 client_args:
   timeout: 60

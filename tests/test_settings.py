@@ -29,6 +29,13 @@ def test_command_prefix_rejects_empty_or_whitespace(prefix: str) -> None:
         _settings_with_env({"BUB_COMMAND_PREFIX": prefix})
 
 
+def test_bash_timeout_setting_default_override_and_validation() -> None:
+    assert _settings_with_env({}).bash_timeout_seconds == 120
+    assert _settings_with_env({"BUB_BASH_TIMEOUT_SECONDS": "45"}).bash_timeout_seconds == 45
+    with pytest.raises(ValidationError, match="bash_timeout_seconds"):
+        _settings_with_env({"BUB_BASH_TIMEOUT_SECONDS": "0"})
+
+
 def test_settings_single_api_key_and_base() -> None:
     settings = _settings_with_env({"BUB_API_KEY": "sk-test", "BUB_API_BASE": "https://api.example.com"})
 
@@ -85,6 +92,7 @@ model: openai:gpt-5
 fallback_models:
   - openai:gpt-4o-mini
 max_steps: 77
+bash_timeout_seconds: 180
 api_key:
   openai: sk-yaml
 api_base:
@@ -103,6 +111,7 @@ completion_args:
     assert settings.model == "openai:gpt-5"
     assert settings.fallback_models == ["openai:gpt-4o-mini"]
     assert settings.max_steps == 77
+    assert settings.bash_timeout_seconds == 180
     assert settings.api_key == {"openai": "sk-yaml"}
     assert settings.api_base == {"openai": "https://api.openai.com"}
     assert settings.client_args == {

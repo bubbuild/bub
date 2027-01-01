@@ -408,6 +408,18 @@ async def test_bash_spawns_in_the_session_environment_with_cwd_resolved_there(tm
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_seconds", [0, -1])
+async def test_bash_rejects_nonpositive_timeout_before_spawning(tmp_path: Path, timeout_seconds: int) -> None:
+    environment = RecordingEnvironment(tmp_path)
+    context = _context(tmp_path, environment)
+
+    with pytest.raises(ValueError, match="timeout_seconds must be positive"):
+        await builtin_tools.bash.run(command="pwd", timeout_seconds=timeout_seconds, context=context)
+
+    assert environment.spawned == []
+
+
+@pytest.mark.asyncio
 async def test_bash_commands_get_eof_on_stdin(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(builtin_tools, "shell_manager", ShellManager())
     context = _context(tmp_path, LocalEnvironment(tmp_path))

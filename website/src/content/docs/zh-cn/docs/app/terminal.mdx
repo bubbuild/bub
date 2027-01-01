@@ -130,4 +130,4 @@ bub run ",fs.read path=README.md"
 ```
 
 - `offset` 和 `limit` 按**字符数**（非行号）计算；每次读取返回的 `next_offset` 可直接作为下一次读取的 `offset`。
-- 前台 `bash` 默认等待 **30 秒**（可通过 `timeout_seconds` 修改）。超时后进程不会报错退出，而是自动转为后台运行并返回 `shell_id`。应用退出时会自动清理后台进程。
+- 前台 `bash` 默认等待 **120 秒**（可通过 `BUB_BASH_TIMEOUT_SECONDS` 或单次 `timeout_seconds` 修改）。超时后进程不会报错退出，而是自动转为后台运行并返回 `shell_id` 及已缓冲输出的尾部快照。应用退出时会自动清理后台进程。
