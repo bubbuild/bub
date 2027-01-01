@@ -5,8 +5,10 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Mapping
 from pathlib import Path
+from typing import Any
 
 import bub.core as core
+from bub.builtin.model import BubModel
 from bub.builtin.settings import load_settings
 from bub.core.store import AsyncTapeStore, TapeStore
 from bub.core.tape import Tape, session_tape_name
@@ -169,7 +171,7 @@ class BubAgent(core.Agent):
         return await self.start(
             content,
             # The turn's model and reasoning effort apply until the next turn.
-            model=self.settings.chat_model(
+            model=self._turn_model(
                 state.get("model") if model is None else model, reasoning_effort=state.get("reasoning_effort")
             ),
             tape=tape_name if fork_from is None else fork_from,
@@ -178,6 +180,27 @@ class BubAgent(core.Agent):
             fork_key=str(thread_id) if (thread_id := state.get("_runtime_thread_id")) else None,
             metadata=metadata,
         )
+
+    def _turn_model(self, model: str | None, *, reasoning_effort: str | None) -> BubModel:
+        chat_model = self.settings.chat_model(model, reasoning_effort=reasoning_effort)
+        http_client = self.framework._get_http_client() if isinstance(self.framework, BubFramework) else None
+        if http_client is None:
+            return chat_model
+        base_options = chat_model.client_options
+
+        def client_options(provider: str) -> dict[str, Any]:
+            if base_options is None:
+                kwargs: dict[str, Any] = {}
+            elif isinstance(base_options, Mapping):
+                kwargs = dict(base_options)
+            else:
+                kwargs = dict(base_options(provider))
+            if kwargs.get("http_client") is None and "timeout" not in kwargs:
+                kwargs["http_client"] = http_client
+            return kwargs
+
+        chat_model.client_options = client_options
+        return chat_model
 
     def _scope_turn(
         self, state: TurnState, *, allowed_skills: Collection[str] | None, allowed_tools: Collection[str] | None
