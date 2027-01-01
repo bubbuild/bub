@@ -374,7 +374,7 @@ async def test_fs_read_returns_images_as_content(tmp_path, monkeypatch) -> None:
         f"Image shot.PNG (image/png, {len(png)} bytes):",
         republic.image(png, media_type="image/png"),
     ]
-    assert text_result == "line two"
+    assert text_result == f"path: {tmp_path / 'notes.txt'}\nlines: 1-1/2\neof: true\ncontent:\nline two"
 
     monkeypatch.setattr(builtin_tools, "MAX_IMAGE_BYTES", len(png) - 1)
     result = await executor.execute_many([(fs_read, {"path": "shot.PNG"})], context=context)

@@ -76,14 +76,101 @@ async def test_fs_tools_read_and_write_through_the_session_environment(tmp_path:
     context = _context(tmp_path, environment)
 
     assert await builtin_tools.fs_write.run(path="notes/a.txt", content="one\ntwo", context=context) == (
-        "wrote: /environment/work/notes/a.txt"
+        "wrote: /environment/work/notes/a.txt (2 lines, 7 bytes)"
     )
     assert await builtin_tools.fs_edit.run(path="notes/a.txt", old="two", new="three", context=context) == (
-        "edited: /environment/work/notes/a.txt"
+        "edited: /environment/work/notes/a.txt (1 replacement)\n@@ -1,2 +1,2 @@\n one\n-two\n+three"
     )
-    assert await builtin_tools.fs_read.run(path="/environment/work/notes/a.txt", offset=1, context=context) == "three"
+    assert await builtin_tools.fs_read.run(path="/environment/work/notes/a.txt", offset=1, context=context) == (
+        "path: /environment/work/notes/a.txt\nlines: 1-1/2\neof: true\ncontent:\nthree"
+    )
     assert environment.files == {"/environment/work/notes/a.txt": "one\nthree"}
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.asyncio
+async def test_fs_read_pagination_and_empty_ranges(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    path = tmp_path / "notes.txt"
+    path.write_text("  one  \n\n\tthree\n", encoding="utf-8")
+
+    assert await builtin_tools.fs_read.run(path=path.name, offset=-1, limit=2, context=context) == (
+        f"path: {path}\nlines: 0-1/3\nnext_offset: 2\neof: false\ncontent:\n  one  \n"
+    )
+    assert await builtin_tools.fs_read.run(path=path.name, offset=2, limit=2, context=context) == (
+        f"path: {path}\nlines: 2-2/3\neof: true\ncontent:\n\tthree"
+    )
+    assert await builtin_tools.fs_read.run(path=path.name, offset=0, limit=0, context=context) == (
+        f"path: {path}\nlines: empty (total: 3)\nnext_offset: 0\neof: false\ncontent:\n(empty)"
+    )
+    assert await builtin_tools.fs_read.run(path=path.name, offset=5, context=context) == (
+        f"path: {path}\nlines: empty (total: 3)\neof: true\ncontent:\n(empty)"
+    )
+    (tmp_path / "empty.txt").write_text("", encoding="utf-8")
+    assert await builtin_tools.fs_read.run(path="empty.txt", context=context) == (
+        f"path: {tmp_path / 'empty.txt'}\nlines: empty (total: 0)\neof: true\ncontent:\n(empty)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_fs_write_reports_lines_and_utf8_bytes(tmp_path: Path) -> None:
+    context = _context(tmp_path, MemoryEnvironment())
+
+    assert await builtin_tools.fs_write.run(path="a.txt", content="", context=context) == (
+        "wrote: /environment/work/a.txt (0 lines, 0 bytes)"
+    )
+    assert await builtin_tools.fs_write.run(path="b.txt", content="a", context=context) == (
+        "wrote: /environment/work/b.txt (1 line, 1 byte)"
+    )
+    assert await builtin_tools.fs_write.run(path="c.txt", content="界\n", context=context) == (
+        "wrote: /environment/work/c.txt (1 line, 4 bytes)"
+    )
+
+
+@pytest.mark.asyncio
+async def test_fs_edit_unified_diff_caps_and_noop(tmp_path: Path) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    path = tmp_path / "notes.txt"
+    path.write_text("old\n1\n2\n3\nold old\n5\n6\n7\n8\n", encoding="utf-8")
+    result = await builtin_tools.fs_edit.run(path=path.name, old="old", new="new", start=4, context=context)
+    assert result == f"edited: {path} (2 replacements)\n@@ -2,7 +2,7 @@\n 1\n 2\n 3\n-old old\n+new new\n 5\n 6\n 7"
+
+    # Large diff stays within 60 lines / 3,000 chars on whole-line boundaries.
+    path.write_text("\n".join(f"old {i}" for i in range(50)), encoding="utf-8")
+    capped = await builtin_tools.fs_edit.run(path=path.name, old="old", new="new", context=context)
+    _, diff = capped.split("\n", 1)
+    assert len(diff.splitlines()) <= 60
+    assert len(diff) <= 3_000
+    assert "diff lines omitted) ..." in diff
+
+    # Zero-change edit does not rewrite mixed line endings.
+    mixed = tmp_path / "mixed.txt"
+    mixed.write_bytes(b"a\r\nb\n")
+    assert await builtin_tools.fs_edit.run(path=mixed.name, old="a", new="a", context=context) == (
+        f"edited: {mixed} (0 changes)"
+    )
+    assert mixed.read_bytes() == b"a\r\nb\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("content", "old", "start", "reason"),
+    [
+        ("", "missing", 0, " from line 0 (file is empty)"),
+        ("one\ntwo\n", "one", 2, ": start line 2 exceeds file length (2 lines)"),
+        ("one\ntwo\n", "one", 1, " from line 1 (found earlier before line 1)"),
+        ("one\ntwo\n", "missing", 1, " from line 1"),
+    ],
+)
+async def test_fs_edit_explains_missing_match(tmp_path: Path, content: str, old: str, start: int, reason: str) -> None:
+    context = _context(tmp_path, LocalEnvironment(tmp_path))
+    path = tmp_path / "notes.txt"
+    path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ValueError) as error:
+        await builtin_tools.fs_edit.run(path=path.name, old=old, new="new", start=start, context=context)
+
+    assert str(error.value) == f"'{old}' not found in {path}{reason}"
 
 
 @pytest.mark.asyncio
@@ -157,7 +244,12 @@ async def test_fs_edit_matches_lines_shown_by_fs_read_in_a_crlf_file(tmp_path: P
     (tmp_path / "a.bat").write_bytes(b"x = 1\r\ny = 2\r\nz = 3\r\n")
 
     shown = await builtin_tools.fs_read.run(path="a.bat", offset=1, limit=2, context=context)
-    await builtin_tools.fs_edit.run(path="a.bat", old=shown, new="y = 4\nz = 5", context=context)
+    body = shown.split("content:\n", 1)[1]
+    result = await builtin_tools.fs_edit.run(path="a.bat", old=body, new="y = 4\nz = 5", context=context)
+
+    assert result == (
+        f"edited: {tmp_path / 'a.bat'} (1 replacement)\n@@ -1,3 +1,3 @@\n x = 1\n-y = 2\n-z = 3\n+y = 4\n+z = 5"
+    )
 
     assert (tmp_path / "a.bat").read_bytes() == b"x = 1\r\ny = 4\r\nz = 5\r\n"
 
@@ -219,9 +311,10 @@ async def test_fs_edit_only_one_competing_replacement_succeeds(tmp_path: Path) -
         return_exceptions=True,
     )
 
-    assert results.count(f"edited: {path}") == 1
+    winner = path.read_text(encoding="utf-8")
+    assert results.count(f"edited: {path} (1 replacement)\n@@ -1 +1 @@\n-original\n+{winner}") == 1
     assert any(isinstance(result, ValueError) and "not found" in str(result) for result in results)
-    assert path.read_text(encoding="utf-8") in {"one", "two"}
+    assert winner in {"one", "two"}
 
 
 @pytest.mark.asyncio
@@ -297,7 +390,9 @@ async def test_fs_edit_serializes_updates_in_custom_environment(tmp_path: Path) 
         builtin_tools.fs_edit.run(path="notes.txt", old="two", new="TWO", context=context),
     )
 
-    assert await builtin_tools.fs_read.run(path="notes.txt", context=context) == "ONE TWO"
+    assert await builtin_tools.fs_read.run(path="notes.txt", context=context) == (
+        "path: /environment/work/notes.txt\nlines: 0-0/1\neof: true\ncontent:\nONE TWO"
+    )
 
 
 @pytest.mark.asyncio

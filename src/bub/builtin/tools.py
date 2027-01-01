@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import difflib
 import json
 import os
 import weakref
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict
+from itertools import islice
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any, TypedDict, cast, final
 
@@ -42,6 +44,8 @@ IMAGE_MEDIA_TYPES = {
     ".gif": "image/gif",
 }
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
+MAX_DIFF_LINES = 60
+MAX_DIFF_CHARS = 3_000
 
 
 def _to_model_name(name: str) -> str:
@@ -328,7 +332,7 @@ async def kill_bash(shell_id: str) -> str:
 async def fs_read(
     path: str, offset: int = 0, limit: int | None = None, *, context: ToolContext
 ) -> str | dict[str, Any]:
-    """Read a text file and return its content. Supports optional pagination with offset and limit.
+    """Read a text file with a zero-based line offset and optional limit. Copy text after `content:` for fs.edit.
 
     PNG, JPEG, WebP and GIF files are returned as images instead of text.
     """
@@ -347,18 +351,30 @@ async def fs_read(
         ])
     text = await environment.read_text(resolved_path)
     lines = text.splitlines()
-    start = max(0, min(offset, len(lines)))
-    end = len(lines) if limit is None else min(len(lines), start + max(0, limit))
-    return "\n".join(lines[start:end])
+    total = len(lines)
+    start = max(0, min(offset, total))
+    end = total if limit is None else min(total, start + max(0, limit))
+    eof = end >= total
+    lines_range = f"{start}-{end - 1}/{total}" if end > start else f"empty (total: {total})"
+    header = [f"path: {resolved_path}", f"lines: {lines_range}"]
+    if not eof:
+        header.append(f"next_offset: {end}")
+    header.extend([f"eof: {str(eof).lower()}", "content:"])
+    body = lines[start:end] if end > start else ["(empty)"]
+    return "\n".join(header + body)
 
 
 @tool(context=True, name="fs.write", exposure="direct")
 async def fs_write(path: str, content: str, *, context: ToolContext) -> str:
-    """Write content to a text file."""
+    """Write a text file and report its line and UTF-8 byte counts."""
     environment = environment_from_state(context.state)
     resolved_path = environment.resolve_path(path)
     await environment.write_text(resolved_path, content)
-    return f"wrote: {resolved_path}"
+    line_count = len(content.splitlines())
+    byte_count = len(content.encode("utf-8"))
+    line_unit = "line" if line_count == 1 else "lines"
+    byte_unit = "byte" if byte_count == 1 else "bytes"
+    return f"wrote: {resolved_path} ({line_count} {line_unit}, {byte_count:,} {byte_unit})"
 
 
 _FS_EDIT_LOCKS: weakref.WeakValueDictionary[tuple[str | int, str], asyncio.Lock] = weakref.WeakValueDictionary()
@@ -370,9 +386,33 @@ def _fs_edit_lock(environment: Environment, resolved_path: str) -> asyncio.Lock:
     return _FS_EDIT_LOCKS.setdefault((id(environment), resolved_path), asyncio.Lock())
 
 
+def _edit_diff(before: str, after: str) -> str:
+    diff = difflib.unified_diff(before.splitlines(), after.splitlines(), lineterm="", n=3)
+    lines = list(islice(diff, 2, None))  # The receipt already identifies the file.
+    if len(lines) <= MAX_DIFF_LINES and sum(map(len, lines)) + len(lines) - 1 <= MAX_DIFF_CHARS:
+        return "\n".join(lines)
+
+    # Reserve a line for the marker, then grow both ends without splitting any line.
+    remaining = MAX_DIFF_CHARS - len(f"... ({len(lines)} diff lines omitted) ...")
+    head, tail = 0, len(lines)
+    for _ in range(min(len(lines), MAX_DIFF_LINES) - 1):
+        first, last = len(lines[head]) + 1, len(lines[tail - 1]) + 1
+        if first <= remaining and (head <= len(lines) - tail or last > remaining):
+            remaining -= first
+            head += 1
+        elif last <= remaining:
+            remaining -= last
+            tail -= 1
+        else:
+            break
+    omitted = tail - head
+    marker = f"... ({omitted} diff {'line' if omitted == 1 else 'lines'} omitted) ..."
+    return "\n".join([*lines[:head], marker, *lines[tail:]])
+
+
 @tool(context=True, name="fs.edit", exposure="direct")
 async def fs_edit(path: str, old: str, new: str, start: int = 0, *, context: ToolContext) -> str:
-    """Edit a text file by replacing old text with new text. You can specify the line number to start searching for the old text."""
+    """Replace all occurrences of old text from the zero-based start line and return a unified diff."""
     if start < 0:
         raise ValueError("start must be non-negative")
     if not old:
@@ -389,13 +429,25 @@ async def fs_edit(path: str, old: str, new: str, start: int = 0, *, context: Too
             text = text.replace("\r\n", "\n").replace("\r", "\n")
         lines = text.splitlines(keepends=True)
         prefix, to_replace = "".join(lines[:start]), "".join(lines[start:])
-        if old not in to_replace:
-            raise ValueError(f"'{old}' not found in {resolved_path} from line {start}")
+        replacements = to_replace.count(old)
+        if not replacements:
+            message = f"'{old}' not found in {resolved_path}"
+            if not lines and start == 0:
+                raise ValueError(f"{message} from line 0 (file is empty)")
+            if start > 0 and start >= len(lines):
+                raise ValueError(f"{message}: start line {start} exceeds file length ({len(lines)} lines)")
+            if start > 0 and old in prefix:
+                raise ValueError(f"{message} from line {start} (found earlier before line {start})")
+            raise ValueError(f"{message} from line {start}")
         edited = prefix + to_replace.replace(old, new)
-        if crlf:
-            edited = edited.replace("\n", "\r\n")
-        await environment.write_text(resolved_path, edited)
-    return f"edited: {resolved_path}"
+        if text == edited:
+            return f"edited: {resolved_path} (0 changes)"
+        await environment.write_text(resolved_path, edited.replace("\n", "\r\n") if crlf else edited)
+
+    unit = "replacement" if replacements == 1 else "replacements"
+    header = f"edited: {resolved_path} ({replacements} {unit})"
+    diff = _edit_diff(text, edited)
+    return f"{header}\n{diff}" if diff else header
 
 
 @tool(context=True, name="skill", renderer=_render_skill)
