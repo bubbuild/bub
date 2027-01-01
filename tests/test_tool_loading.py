@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 
 from bub.builtin.agent import BubAgent
+from bub.core.tape import session_tape_name
 from bub.core.tools import Tool
 from bub.framework import BubFramework
 from tests.model_fakes import ProviderService
@@ -86,6 +87,24 @@ async def test_deferred_tool_is_loaded_through_tool_describe_and_persists_on_tap
     stream = await agent.run_stream(session_id="loading", prompt="Again.", model="openrouter:test-model")
     _ = [event async for event in stream]
     assert _tool_names(requests.body(3)) == ["direct", "tool_describe", "provider_lookup"]
+
+    tape = agent.tape(session_tape_name("loading", framework.workspace))
+    first, changed = await tape.search(tape.query().kinds("tool_definitions"))
+    assert "context" not in first.meta and "context" not in changed.meta
+    assert all(definition["type"] == "function" for definition in first.payload["definitions"])
+    assert all(definition["type"] == "function" for definition in changed.payload["definitions"])
+    assert [definition["name"] for definition in first.payload["definitions"]] == _tool_names(requests.body(0))
+    assert [definition["name"] for definition in changed.payload["definitions"]] == _tool_names(requests.body(3))
+    assert [message.role for message in await tape.read_messages()] == [
+        "user",
+        "assistant",
+        "tool",
+        "assistant",
+        "tool",
+        "assistant",
+        "user",
+        "assistant",
+    ]
 
 
 @pytest.mark.asyncio

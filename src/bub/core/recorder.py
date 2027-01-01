@@ -85,6 +85,7 @@ class TapeRecorder:
             model=event.model,
             usage=event.usage,
             finish_reason=event.finish_reason,
+            tool_definitions=event.tool_definitions,
         )
 
 

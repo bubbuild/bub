@@ -362,8 +362,9 @@ class Agent:
             state = await self._start_state(tape, client, prompt)
         system_prompt, tools = state.system_prompt, state.tools
         turn_state = tape.context.state
+        tool_definitions = [tool.to_schema() | {"type": "function"} for tool in tools]
         if (span := current_span()) and span.recording:
-            span.set(**{"gen_ai.tool.definitions": [tool.to_schema() | {"type": "function"} for tool in tools]})
+            span.set(**{"gen_ai.tool.definitions": tool_definitions})
         state.pending = [*pending]
         state.pending += (await self._emit(MessagesPending, tape, prompt=prompt)).messages
 
@@ -436,6 +437,7 @@ class Agent:
             "usage": state.usage,
             "provider": provider,
             "finish_reason": response.finish_reason,
+            "tool_definitions": tool_definitions,
             "assistant_fields": {
                 key: value
                 for key, value in {

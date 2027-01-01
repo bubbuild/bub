@@ -61,6 +61,63 @@ async def test_legacy_tool_call_without_content_replays_with_its_result(tmp_path
 
 
 @pytest.mark.asyncio
+async def test_tool_definitions_skip_initial_empty_sets_and_record_removal_and_restoration() -> None:
+    tape = Tape(AsyncTapeStoreAdapter(InMemoryTapeStore()), default_tape_context()).scoped("tools")
+    definitions = [{"type": "function", "name": "inspect", "description": "List files", "parameters": {}}]
+    await tape.record_chat(run_id="start", system_prompt=None, new_messages=[], response_text=None, tool_definitions=[])
+    assert await tape.search(tape.query().kinds("tool_definitions")) == []
+
+    for run_id, offered in (("add", definitions), ("remove", []), ("still-empty", []), ("restore", definitions)):
+        await tape.record_chat(
+            run_id=run_id, system_prompt=None, new_messages=[], response_text=None, tool_definitions=offered
+        )
+
+    entries = await tape.search(tape.query().kinds("tool_definitions"))
+    assert [(entry.meta["run_id"], entry.payload["definitions"]) for entry in entries] == [
+        ("add", definitions),
+        ("remove", []),
+        ("restore", definitions),
+    ]
+    assert all("context" not in entry.meta for entry in entries)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("legacy", [True, False], ids=["legacy", "with-tool-definitions"])
+async def test_tool_replay_and_usage_survive_fork_and_reload(tmp_path: Path, legacy: bool) -> None:
+    root = Tape(AsyncTapeStoreAdapter(FileTapeStore(tmp_path)), default_tape_context()).scoped("turn")
+    call = republic.ToolCall("call-1", "inspect", "{}")
+    definitions = [{"type": "function", "name": "inspect", "description": "List files", "parameters": {}}]
+    usage = {"input_tokens": 8, "cached_tokens": 2, "total_tokens": 10}
+    extra = {} if legacy else {"tool_definitions": definitions}
+    async with root.fork_tape() as fork:
+        await fork.ensure_bootstrap_anchor()
+        await fork.record_chat(
+            run_id="run",
+            system_prompt=None,
+            new_messages=[republic.user("Look.")],
+            response_text=None,
+            tool_calls=[{"id": call.id, "name": call.name, "arguments": "{}"}],
+            tool_results=["files"],
+            usage=usage,
+            **extra,
+        )
+        messages = await fork.read_messages()
+        assert messages == [
+            republic.user("Look."),
+            republic.assistant("", tool_calls=[call]),
+            republic.tool(call, "files"),
+        ]
+
+    reopened = Tape(AsyncTapeStoreAdapter(FileTapeStore(tmp_path)), default_tape_context()).scoped("turn")
+    assert await reopened.read_messages() == messages
+    recorded = await reopened.search(reopened.query().kinds("tool_definitions"))
+    assert [entry.payload["definitions"] for entry in recorded] == ([] if legacy else [definitions])
+    info = await reopened.info()
+    assert info.last_token_usage == 10
+    assert info.last_token_cache_hit_rate == 0.25
+
+
+@pytest.mark.asyncio
 async def test_chat_completions_tool_calls_from_older_tapes_replay_with_their_results(tmp_path: Path) -> None:
     store = InMemoryTapeStore()
     tape = Tape(AsyncTapeStoreAdapter(store), default_tape_context()).scoped("test-tape")
