@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib.metadata
 import os
 from pathlib import Path
@@ -13,16 +14,19 @@ import typer
 from typer.testing import CliRunner
 
 from bub import configure
-from bub.builtin.settings import load_settings
+from bub.builtin.agent import BubAgent
+from bub.builtin.settings import AgentSettings, load_settings
 from bub.channels.admission import AdmitDecision, TurnSnapshot
 from bub.channels.base import Channel
 from bub.channels.message import ChannelMessage
 from bub.channels.telegram import TelegramSettings
 from bub.configure import ensure_config
+from bub.core.store import InMemoryTapeStore
 from bub.framework import BubFramework
 from bub.hooks import hookimpl
 from bub.model_selection import ModelChoice, ModelOptions
 from bub.streaming import AsyncStreamEvents, StreamEvent, StreamState
+from tests.model_fakes import ProviderService
 
 
 def make_named_channel(name: str, label: str) -> Channel:
@@ -645,3 +649,121 @@ def test_load_hooks_ignores_decorated_tools_of_plugins_providing_tools(
     framework = _load_entry_points(monkeypatch, tmp_path, entry_point)
 
     assert framework.get_tools() == (provided,)
+
+
+def _sse_reply(text: str) -> bytes:
+    body = (
+        f'data: {{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o",'
+        f'"choices":[{{"index":0,"delta":{{"role":"assistant","content":"{text}"}},"finish_reason":null}}]}}\n\n'
+        f'data: {{"id":"c1","object":"chat.completion.chunk","created":1,"model":"gpt-4o",'
+        f'"choices":[{{"index":0,"delta":{{}},"finish_reason":"stop"}}],'
+        f'"usage":{{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}}}\n\n'
+        "data: [DONE]\n\n"
+    ).encode()
+    return (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: text/event-stream\r\n"
+        b"Connection: keep-alive\r\n" + f"Content-Length: {len(body)}\r\n\r\n".encode() + body
+    )
+
+
+async def _read_http_request(reader: asyncio.StreamReader) -> None:
+    header = await reader.readuntil(b"\r\n\r\n")
+    for line in header.decode("latin1").split("\r\n"):
+        if line.lower().startswith("content-length:"):
+            await reader.readexactly(int(line.split(":", 1)[1].strip()))
+            return
+
+
+@pytest.mark.asyncio
+async def test_running_shares_one_http_client_across_turns_and_closes_on_exit(
+    tmp_path: Path, provider_transport: ProviderService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BUB_HOME", str(tmp_path / "home"))
+    framework = BubFramework(tmp_path / "config.yml")
+    framework.workspace = tmp_path
+    framework.load_builtin_hooks()
+    for _ in range(5):
+        provider_transport.reply_chat()
+
+    async def turn(agent: BubAgent, session: str) -> None:
+        stream = await agent.run_stream(session_id=session, prompt="hi", state={"_runtime_workspace": str(tmp_path)})
+        assert [event.data["text"] async for event in stream if event.kind == "final"] == ["done"]
+
+    shared = provider_transport.client()
+    with patch("httpx2.AsyncClient", return_value=shared) as create:
+        async with framework.running():
+            agent = BubAgent(framework, tools=[], tape_store=InMemoryTapeStore(), skill_dirs=[])
+            agent.settings = AgentSettings(model="openai:test", api_key="key", client_args={"api_format": "chat"})
+            await asyncio.gather(turn(agent, "a"), turn(agent, "b"))
+            await turn(agent, "a")
+            create.assert_called_once()
+            assert not shared.is_closed
+
+            # Explicit client timeout opts out of the shared client.
+            custom_timeout_client = provider_transport.client()
+            agent.settings = AgentSettings(
+                model="openai:test", api_key="key", client_args={"api_format": "chat", "timeout": 5}
+            )
+            with patch("httpx2.AsyncClient", return_value=custom_timeout_client) as custom_create:
+                await turn(agent, "c")
+                custom_create.assert_called_once()
+                assert custom_timeout_client.is_closed
+        assert shared.is_closed
+
+    standalone = provider_transport.client()
+    with patch("httpx2.AsyncClient", return_value=standalone):
+        agent.settings = AgentSettings(model="openai:test", api_key="key", client_args={"api_format": "chat"})
+        await turn(agent, "b")
+        assert standalone.is_closed
+
+
+@pytest.mark.asyncio
+async def test_running_shared_http_client_recovers_after_server_closes_idle_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("BUB_HOME", str(tmp_path / "home"))
+    req_num = 0
+    closed_first = asyncio.Event()
+
+    async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        nonlocal req_num
+        try:
+            while True:
+                await _read_http_request(reader)
+                req_num += 1
+                writer.write(_sse_reply(f"reply-{req_num}"))
+                await writer.drain()
+                if req_num == 1:
+                    writer.close()
+                    await writer.wait_closed()
+                    closed_first.set()
+                    return
+        except (asyncio.IncompleteReadError, ConnectionResetError, BrokenPipeError):
+            pass
+        finally:
+            if not writer.is_closing():
+                writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    framework = BubFramework(tmp_path / "config.yml")
+    framework.workspace = tmp_path
+    framework.load_builtin_hooks()
+    try:
+        async with framework.running():
+            agent = BubAgent(framework, tools=[], tape_store=InMemoryTapeStore(), skill_dirs=[])
+            agent.settings = AgentSettings(
+                model="openai:gpt-4o",
+                api_key="sk-test",
+                api_base=f"http://127.0.0.1:{port}/v1",
+                client_args={"api_format": "chat"},
+            )
+            s1 = await agent.run_stream(session_id="s1", prompt="first", state={"_runtime_workspace": str(tmp_path)})
+            assert [e.data["text"] async for e in s1 if e.kind == "final"] == ["reply-1"]
+            await asyncio.wait_for(closed_first.wait(), timeout=5)
+            s2 = await agent.run_stream(session_id="s1", prompt="second", state={"_runtime_workspace": str(tmp_path)})
+            assert [e.data["text"] async for e in s2 if e.kind == "final"] == ["reply-2"]
+    finally:
+        server.close()
+        await server.wait_closed()

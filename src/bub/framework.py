@@ -38,6 +38,8 @@ from bub.turn import TurnResult, TurnState
 from bub.utils import maybe_context_manager
 
 if TYPE_CHECKING:
+    import httpx2
+
     from bub.channels.base import Channel
 
 
@@ -112,6 +114,9 @@ class BubFramework:
         self._tape_store: TapeStore | AsyncTapeStore | None = None
         self._steering_inbox: SteeringInbox | None = None
         self._environments: dict[str, Environment | None] = {}
+        self._lifespan_stack: contextlib.AsyncExitStack | None = None
+        self._http_client: httpx2.AsyncClient | None = None
+        self._http_client_loop: asyncio.AbstractEventLoop | None = None
         self.default_command: str | None = None
         """CLI command run when ``bub`` is invoked without one; plugins set it from ``register_cli_commands``."""
         configure.load(self.config_file)
@@ -538,9 +543,14 @@ class BubFramework:
 
             steering_inbox = self._hook_runtime.call_first_sync("provide_steering_inbox")
             self._steering_inbox = await maybe_context_manager(steering_inbox, stack)
+            self._lifespan_stack = stack
+            self._http_client_loop = asyncio.get_running_loop()
             try:
                 yield stack
             finally:
+                self._lifespan_stack = None
+                self._http_client = None
+                self._http_client_loop = None
                 self._tape_store = None
                 self._steering_inbox = None
                 await self._close_environments()
@@ -574,6 +584,25 @@ class BubFramework:
         ):
             if isinstance(result, Exception):
                 logger.opt(exception=result).warning("Failed to close environment {!r}", environment)
+
+    def _get_http_client(self) -> httpx2.AsyncClient | None:
+        """Return the shared HTTP client for model calls inside ``running()`` on its event loop."""
+        if self._lifespan_stack is None:
+            return None
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return None
+        if loop is not self._http_client_loop:
+            return None
+        if self._http_client is None:
+            import httpx2
+            from republic.providers.base import DEFAULT_TIMEOUT
+
+            client = httpx2.AsyncClient(timeout=DEFAULT_TIMEOUT)
+            self._lifespan_stack.push_async_callback(client.aclose)
+            self._http_client = client
+        return self._http_client
 
     def get_tape_store(self) -> TapeStore | AsyncTapeStore | None:
         """Return the store acquired by ``running()``, or None when unavailable."""
