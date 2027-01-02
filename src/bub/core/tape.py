@@ -108,6 +108,10 @@ class TapeEntry:
         return cls(id=0, kind="system", payload={"content": content}, meta=dict(meta))
 
     @classmethod
+    def tool_definitions(cls, definitions: list[dict[str, Any]], **meta: Any) -> TapeEntry:
+        return cls(id=0, kind="tool_definitions", payload={"definitions": definitions}, meta=dict(meta))
+
+    @classmethod
     def anchor(cls, name: str, state: dict[str, Any] | None = None, **meta: Any) -> TapeEntry:
         payload: dict[str, Any] = {"name": name}
         if state is not None:
@@ -451,6 +455,13 @@ class Tape:
         content = entries[-1].payload.get("content")
         return content if isinstance(content, str) else None
 
+    async def _last_tool_definitions(self) -> list[dict[str, Any]] | None:
+        entries = list(await self.store.fetch_all(self.query().kinds("tool_definitions")))
+        if not entries:
+            return None
+        definitions = entries[-1].payload.get("definitions")
+        return definitions if isinstance(definitions, list) else None
+
     async def record_chat(  # noqa: C901
         self,
         *,
@@ -467,11 +478,16 @@ class Tape:
         usage: dict[str, Any] | None = None,
         finish_reason: str | None = None,
         assistant_fields: dict[str, Any] | None = None,
+        tool_definitions: list[dict[str, Any]] | None = None,
     ) -> None:
         tape_name = self.name
         meta = {"run_id": run_id, **tracing.correlation()}
         if system_prompt and system_prompt != await self.last_system_prompt():
             await self.store.append(tape_name, TapeEntry.system(system_prompt, **meta))
+        if tool_definitions is not None:
+            last_definitions = await self._last_tool_definitions()
+            if tool_definitions != last_definitions and (bool(tool_definitions) or last_definitions is not None):
+                await self.store.append(tape_name, TapeEntry.tool_definitions(tool_definitions, **meta))
         if context_error is not None:
             await self.store.append(tape_name, TapeEntry.error(context_error, **meta))
         for message in new_messages:

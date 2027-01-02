@@ -302,6 +302,7 @@ class ChatFinished(TapeEvent):
     assistant_fields: dict[str, Any] = field(default_factory=dict)
     error: BubError | None = None
     context_error: BubError | None = None
+    tool_definitions: list[dict[str, Any]] | None = None
 
 
 E = TypeVar("E", bound=Event)
